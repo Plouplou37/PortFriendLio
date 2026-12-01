@@ -1,0 +1,60 @@
+# ── Secrets — never commit ─────────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.keystore
+secrets/
+credentials*.json
+service-account*.json
+*-credentials.json
+
+# Claude Code: per-user local settings (shared skills in .claude/skills stay tracked)
+.claude/settings.local.json
+
+# ── User data — portfolios, screenshots and statements contain real amounts ──
+uploads/
+tmp/
+*.sqlite
+*.sqlite3
+*.db
+
+# ── Dependencies ───────────────────────────────────────────────────
+node_modules/
+.pnpm-store/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# ── Build & test output ────────────────────────────────────────────
+dist/
+build/
+out/
+.next/
+.nuxt/
+.svelte-kit/
+.turbo/
+.vercel/
+coverage/
+*.tsbuildinfo
+
+# ── Logs ───────────────────────────────────────────────────────────
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ── OS & editors ───────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
