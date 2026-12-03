@@ -1,0 +1,26 @@
+{
+  "name": "@portfriendlio/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Typed client for the PortFriendLio API, generated from its OpenAPI description.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "lint": "node scripts/generate.mjs --check && prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "openapi-typescript": "^7.13.0",
+    "prettier": "^3.10.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,173 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/* next-themes puts `.dark` on <html>; `dark:` utilities follow it, not the media query. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens: the "wood & river" palette from docs/BRAND.md.
+ *
+ * 1. Brand tokens (--river-700, --ink-900, ...) are the raw palette. Their hex values are
+ *    copied from BRAND.md and checked for WCAG contrast by src/_app/styles/tokens.test.ts.
+ * 2. Semantic tokens (--background, --primary, ...) follow the shadcn/ui naming so its
+ *    components work unchanged. Components only ever use semantic tokens.
+ * 3. --gain and --loss are reserved for performance (rule B2): never use them elsewhere,
+ *    and never on their own. The <Change> component pairs them with an arrow and a sign.
+ *
+ * Values marked "derived" are not in BRAND.md: neutral borders and muted surfaces
+ * mixed from the palette. They never carry text on their own.
+ */
+:root {
+  color-scheme: light;
+
+  --river-700: #1f5f9e;
+  --river-100: #e3eef8;
+  --wood-700: #8b5a3c;
+  --wood-500: #c98b5a;
+  --cream-50: #fbf6ee;
+  --paper: #fffdf9;
+  --ink-900: #172234;
+  --ink-600: #4a5568;
+
+  --background: var(--cream-50);
+  --foreground: var(--ink-900);
+  --card: var(--paper);
+  --card-foreground: var(--ink-900);
+  --popover: var(--paper);
+  --popover-foreground: var(--ink-900);
+  --primary: var(--river-700);
+  --primary-foreground: var(--paper);
+  --secondary: var(--river-100);
+  --secondary-foreground: var(--river-700);
+  --muted: #f3ebdf; /* derived: cream-50 darkened */
+  --muted-foreground: var(--ink-600);
+  --accent: var(--river-100);
+  --accent-foreground: var(--ink-900);
+  /* Rule B2: red means a loss, so destructive actions use the wood accent instead. */
+  --destructive: var(--wood-700);
+  --destructive-foreground: var(--paper);
+  --border: #e5dccd; /* derived: cream-50 and wood-500 */
+  --input: #d9cdb9; /* derived: a stronger border for form fields */
+  --ring: var(--river-700);
+
+  --brand-accent: var(--wood-700); /* "Friend" in the wordmark, text accents */
+  --illustration: var(--wood-500); /* illustrations only, never text */
+
+  --gain: #177a43;
+  --loss: #c0392b;
+
+  --radius: 0.875rem;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --night-900: #0e1726;
+  --night-800: #162236;
+  --river-300: #7db3e8;
+  --wood-300: #e0b48a;
+  --text: #eaf0f7;
+  --text-muted: #a9b6c8;
+
+  --background: var(--night-900);
+  --foreground: var(--text);
+  --card: var(--night-800);
+  --card-foreground: var(--text);
+  --popover: var(--night-800);
+  --popover-foreground: var(--text);
+  --primary: var(--river-300);
+  --primary-foreground: var(--night-900);
+  --secondary: #1d2d45; /* derived: night-800 lightened */
+  --secondary-foreground: var(--text);
+  --muted: #1a2840; /* derived */
+  --muted-foreground: var(--text-muted);
+  --accent: #1d2d45; /* derived */
+  --accent-foreground: var(--text);
+  --destructive: var(--wood-300);
+  --destructive-foreground: var(--night-900);
+  --border: #26364f; /* derived */
+  --input: #33455f; /* derived */
+  --ring: var(--river-300);
+
+  --brand-accent: var(--wood-300);
+  --illustration: var(--wood-300);
+
+  --gain: #4cc38a;
+  --loss: #f07a6e;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand-accent: var(--brand-accent);
+  --color-illustration: var(--illustration);
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: calc(var(--radius) - 2px);
+  --radius-xl: var(--radius);
+  --radius-2xl: calc(var(--radius) + 6px);
+
+  /* Fonts are self-hosted through next/font, which defines these variables on <html>. */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-fredoka), var(--font-inter), ui-rounded, system-ui, sans-serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    /* Every number lines up in columns (docs/BRAND.md, Typography). */
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Fredoka is for headings only, never for numbers. */
+  h1,
+  h2,
+  h3 {
+    @apply font-heading;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

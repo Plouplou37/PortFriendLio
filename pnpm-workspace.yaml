@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Supply-chain hardening (see docs/THREAT_MODEL.md, "Supply chain").
+# Refuse versions published less than a day ago: most malicious releases are
+# caught and unpublished within hours.
+minimumReleaseAge: 1440
+
+# pnpm 10 does not run dependency install scripts unless they are listed here.
+onlyBuiltDependencies: []

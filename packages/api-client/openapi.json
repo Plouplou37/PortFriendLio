@@ -1,0 +1,78 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PortFriendLio API",
+    "version": "0.1.0",
+    "description": "Hand-written wave-1 snapshot covering the health endpoints only. It will be replaced by the specification generated from the Rust API."
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Liveness: the API process is up",
+        "tags": ["health"],
+        "responses": {
+          "200": {
+            "description": "The API is up.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Health" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health/ready": {
+      "get": {
+        "operationId": "healthReady",
+        "summary": "Readiness: the API can reach its database",
+        "tags": ["health"],
+        "responses": {
+          "200": {
+            "description": "The API is ready to serve requests.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Health" }
+              }
+            }
+          },
+          "503": {
+            "description": "The API is up but its database is unreachable.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Health" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "required": ["status", "service", "version"],
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "\"ok\" when the check passes.",
+            "examples": ["ok"]
+          },
+          "service": {
+            "type": "string",
+            "description": "The service that answered.",
+            "examples": ["api"]
+          },
+          "version": {
+            "type": "string",
+            "description": "The service version (semver).",
+            "examples": ["0.1.0"]
+          }
+        }
+      }
+    }
+  }
+}
