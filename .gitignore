@@ -58,3 +58,16 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 *.swp
+
+# ── Infrastructure (infra/) ────────────────────────────────────────
+# Local Compose secrets from `just gen-secrets`: keep only the README.
+# (`secrets/` above ignores the directory itself, so re-include it first.)
+!infra/secrets/
+infra/secrets/*
+!infra/secrets/README.md
+
+# Rust build output and Playwright reports
+target/
+playwright-report/
+test-results/
+blob-report/

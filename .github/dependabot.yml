@@ -1,0 +1,80 @@
+# Dependency updates (ADR-0016). Weekly, grouped to keep the PR count low.
+# `cooldown` waits a week before proposing a fresh release: most malicious
+# package versions are caught and pulled within that window. Security updates
+# (Dependabot alerts) are not delayed by it.
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directory: /services
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      rust-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(rust)"
+
+  - package-ecosystem: rust-toolchain
+    directory: /services
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "deps(rust)"
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      web-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(web)"
+
+  # Base images in the Dockerfiles (tag and digest are bumped together).
+  - package-ecosystem: docker
+    directories:
+      - /services
+      - /apps/web
+      - /infra/egress
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "deps(docker)"
+
+  # Images referenced directly in infra/compose.yaml (caddy, postgres, otel-lgtm).
+  - package-ecosystem: docker-compose
+    directory: /infra
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "deps(docker)"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(ci)"

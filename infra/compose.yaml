@@ -1,0 +1,342 @@
+# PortFriendLio: the whole stack, locally today and on a server later (ADR-0002, ADR-0013).
+#
+#   docker compose -f infra/compose.yaml up -d --build --wait      (or: just up)
+#
+# The reference for ports, health endpoints, networks, environment and secrets is
+# docs/SERVICE_CONTRACTS.md. Operating it day to day: docs/RUNBOOK.md.
+#
+# Security posture, applied to every container (see x-hardened below):
+#   read-only root filesystem, only /tmp writable (tmpfs, noexec)
+#   every Linux capability dropped, none added back
+#   no-new-privileges, a non-root user, memory/CPU/PID limits, rotated logs
+#   only Caddy publishes ports, and only on 127.0.0.1 by default
+name: portfriendlio
+
+# ── Shared fragments ──────────────────────────────────────────────────────────
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+  logging: *logging
+
+x-healthcheck-timing: &healthcheck-timing
+  interval: 15s
+  timeout: 3s
+  retries: 5
+  start_period: 30s
+  start_interval: 2s
+
+# Shared by the Rust services (api, worker, importer).
+# OTEL_EXPORTER_OTLP_ENDPOINT has no value on purpose: Compose passes it through
+# from the shell or .env when it is set (observability profile, `just up-obs`),
+# and leaves it unset otherwise, which disables export.
+x-rust-env: &rust-env
+  RUST_LOG: ${RUST_LOG:-info}
+  LOG_FORMAT: json
+  OTEL_EXPORTER_OTLP_ENDPOINT:
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+
+# App images are built locally and never pulled: `pull_policy: build` stops
+# `docker compose pull` from fetching a look-alike image from a public registry.
+x-app: &app
+  <<: *hardened
+  pull_policy: build
+  # Numeric non-root user, whatever USER the image declares. Images must not
+  # depend on a specific uid (files world-readable, binaries world-executable).
+  user: "10001:10001"
+  # A tiny init as PID 1: forwards SIGTERM and reaps zombies.
+  init: true
+
+services:
+  # ── Entry point ─────────────────────────────────────────────────────────────
+
+  caddy:
+    <<: *hardened
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    # Non-root with zero capabilities: Docker sets net.ipv4.ip_unprivileged_port_start=0
+    # inside containers, so binding 80/443 needs no CAP_NET_BIND_SERVICE. The image's
+    # /data/caddy and /config/caddy are world-writable (sticky), so the named
+    # volumes below are writable by this uid.
+    user: "10001:10001"
+    ports:
+      # Loopback only by default. Phone testing goes through `tailscale serve`,
+      # which also connects to localhost (docs/RUNBOOK.md). Set PFL_BIND_IP=0.0.0.0
+      # on a server.
+      - "${PFL_BIND_IP:-127.0.0.1}:${PFL_HTTPS_PORT:-8443}:443"
+      - "${PFL_BIND_IP:-127.0.0.1}:${PFL_HTTP_PORT:-8080}:80"
+    environment:
+      PFL_SITE_ADDRESS: ${PFL_SITE_ADDRESS:-localhost}
+      PFL_HTTPS_PORT: ${PFL_HTTPS_PORT:-8443}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Holds the internal CA (root key) and certificates. Keep it: the root you
+      # trust in your OS/browser lives here (`just nuke` deletes it).
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [ingress, edge]
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2080/healthz"]
+    deploy:
+      resources:
+        limits: { cpus: "0.50", memory: 128M, pids: 128 }
+
+  # ── Applications ────────────────────────────────────────────────────────────
+
+  web:
+    <<: *app
+    image: portfriendlio/web:${PFL_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      API_INTERNAL_URL: http://api:8080
+      NEXT_TELEMETRY_DISABLED: "1"
+      OTEL_SERVICE_NAME: web
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+    networks: [edge]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M, pids: 256 }
+
+  api:
+    <<: *app
+    image: portfriendlio/api:${PFL_IMAGE_TAG:-local}
+    build:
+      context: ../services
+      dockerfile: Dockerfile
+      args:
+        BIN: api
+    environment:
+      <<: *rust-env
+      OTEL_SERVICE_NAME: api
+      BIND_ADDR: 0.0.0.0:8080
+      DATABASE_URL_FILE: /run/secrets/database_url
+      APP_MASTER_KEY_FILE: /run/secrets/master_key
+      INTERNAL_TOKEN_FILE: /run/secrets/internal_token
+      IMPORTER_URL: http://importer:8090
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://localhost:8443}
+    secrets: [database_url, master_key, internal_token]
+    # edge: requests from caddy and web. data: postgres. sandbox: importer.
+    networks: [edge, data, sandbox]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "/app/api", "healthcheck"]
+    # Lets open WebSockets and in-flight requests drain on shutdown.
+    stop_grace_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M, pids: 256 }
+
+  worker:
+    <<: *app
+    image: portfriendlio/worker:${PFL_IMAGE_TAG:-local}
+    build:
+      context: ../services
+      dockerfile: Dockerfile
+      args:
+        BIN: worker
+    environment:
+      <<: *rust-env
+      OTEL_SERVICE_NAME: worker
+      BIND_ADDR: 0.0.0.0:8081
+      DATABASE_URL_FILE: /run/secrets/database_url
+      APP_MASTER_KEY_FILE: /run/secrets/master_key
+    secrets: [database_url, master_key]
+    # data: postgres. outbound: market data, email and push providers.
+    networks: [data, outbound]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # The api applies database migrations at startup; the worker starts after.
+      api:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "/app/worker", "healthcheck"]
+    stop_grace_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "0.50", memory: 256M, pids: 128 }
+
+  importer:
+    <<: *app
+    image: portfriendlio/importer:${PFL_IMAGE_TAG:-local}
+    build:
+      context: ../services
+      dockerfile: Dockerfile
+      args:
+        BIN: importer
+    # Parses untrusted files: no database URL, no master key, ever (ADR-0012).
+    environment:
+      <<: *rust-env
+      OTEL_SERVICE_NAME: importer
+      BIND_ADDR: 0.0.0.0:8090
+      INTERNAL_TOKEN_FILE: /run/secrets/internal_token
+      # Empty file = AI file reading disabled.
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      # The only way out of the sandbox network.
+      HTTPS_PROXY: http://egress:3128
+    secrets: [internal_token, anthropic_api_key]
+    networks: [sandbox]
+    depends_on:
+      egress:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "/app/importer", "healthcheck"]
+    # Tighter than the others: a parser bug or a decompression bomb hits these
+    # limits instead of the host.
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M, pids: 64 }
+
+  # ── Infrastructure ──────────────────────────────────────────────────────────
+
+  egress:
+    <<: *hardened
+    image: portfriendlio/egress:${PFL_IMAGE_TAG:-local}
+    pull_policy: build
+    build:
+      context: ./egress
+    # The `squid` user created by the Alpine package (uid/gid 31).
+    user: "31:31"
+    init: true
+    # sandbox: the importer's side. outbound: the internet (allowlist in squid.conf).
+    networks: [sandbox, outbound]
+    healthcheck:
+      <<: *healthcheck-timing
+      test: ["CMD", "squid", "-k", "check", "-f", "/etc/squid/squid.conf"]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M, pids: 64 }
+
+  postgres:
+    <<: *hardened
+    image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    # The image's entrypoint normally starts as root and switches to `postgres`
+    # with gosu, which needs CHOWN, SETUID, SETGID, DAC_OVERRIDE and FOWNER.
+    # Starting directly as `postgres` (uid 999) needs no capability: the named
+    # volume is created with that user as owner.
+    user: "999:999"
+    environment:
+      POSTGRES_DB: portfriendlio
+      POSTGRES_USER: portfriendlio
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      # Postgres 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
+      - pgdata:/var/lib/postgresql
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+      # Unix socket and lock file.
+      - /var/run/postgresql:size=1m,mode=0775,uid=999,gid=999,noexec,nosuid,nodev
+    shm_size: 128m
+    networks: [data]
+    healthcheck:
+      <<: *healthcheck-timing
+      # Over TCP on purpose: during first-time initialisation the entrypoint runs a
+      # temporary server on the Unix socket only, which must not count as ready.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=portfriendlio", "--dbname=portfriendlio"]
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G, pids: 256 }
+
+  # ── Observability (on demand: `just up-obs`, ADR-0018) ─────────────────────
+
+  lgtm:
+    <<: *hardened
+    profiles: [observability]
+    image: grafana/otel-lgtm:0.41.2@sha256:79dbbe04d810bfe93fd0310610a1643ba4ed420e7432143a810e71e9cba2541e
+    # The image defaults to root; the whole stack runs fine as any uid as long as
+    # its data directories are writable. Telemetry lives in tmpfs: it is a
+    # debugging aid, and a restart starting from empty is fine.
+    user: "10001:10001"
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+      # Grafana, Loki, Prometheus. `exec`: Grafana runs its data-source plugin
+      # binaries from /data/grafana/plugins.
+      - /data:size=1g,mode=1777,exec,nosuid,nodev
+      - /var/tempo:size=512m,mode=1777,noexec,nosuid,nodev
+    environment:
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      # Grafana (3001 on the host: 3000 is the native Next.js dev server).
+      - "127.0.0.1:${PFL_GRAFANA_PORT:-3001}:3000"
+      # OTLP gRPC and HTTP, for services running natively during development.
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    # Joins every network whose services export telemetry. This bridges them,
+    # so the profile is a local debugging tool, never a production setup
+    # (docs/SERVICE_CONTRACTS.md, "Observability").
+    networks: [observability, edge, data, sandbox]
+    # The image's own healthcheck (/otel-lgtm/docker/healthcheck.sh) is kept.
+    deploy:
+      resources:
+        # tmpfs pages count against this limit.
+        limits: { cpus: "2.0", memory: 3G }
+
+# ── Networks (ADR-0012) ───────────────────────────────────────────────────────
+# `internal: true` networks have no route to the internet or the host.
+networks:
+  ingress:
+    # Caddy only: the published ports and, on a server, ACME certificate requests.
+  edge:
+    internal: true
+  data:
+    internal: true
+  sandbox:
+    internal: true
+  outbound:
+    # Worker and egress only: the two services allowed to reach the internet.
+  observability:
+    # lgtm only, so Grafana can be published on 127.0.0.1.
+
+# ── Secrets: files from `just gen-secrets`, mounted at /run/secrets/<name> ────
+secrets:
+  master_key:
+    file: ./secrets/master_key.txt
+  internal_token:
+    file: ./secrets/internal_token.txt
+  db_password:
+    file: ./secrets/db_password.txt
+  database_url:
+    file: ./secrets/database_url.txt
+  anthropic_api_key:
+    file: ./secrets/anthropic_api_key.txt
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
