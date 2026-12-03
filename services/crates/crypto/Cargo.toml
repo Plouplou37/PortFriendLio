@@ -1,0 +1,21 @@
+[package]
+name = "pfl-crypto"
+description = "Envelope encryption of amounts (ADR-0007): master key, per-user data keys, AES-256-GCM fields bound to their row."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

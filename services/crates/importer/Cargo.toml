@@ -1,0 +1,22 @@
+[package]
+name = "pfl-importer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "importer"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+pfl-platform.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

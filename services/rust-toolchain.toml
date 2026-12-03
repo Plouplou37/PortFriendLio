@@ -1,0 +1,5 @@
+# Pinned so local builds, CI and the Docker builder use the exact same compiler.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

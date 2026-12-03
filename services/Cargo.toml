@@ -1,0 +1,93 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+repository = "https://github.com/Plouplou37/PortFriendLio"
+
+[workspace.dependencies]
+# Internal crates
+pfl-crypto = { path = "crates/crypto" }
+pfl-db = { path = "crates/db" }
+pfl-domain = { path = "crates/domain" }
+pfl-platform = { path = "crates/platform" }
+
+# Async runtime and HTTP
+axum = "0.8.9"
+http = "1.6.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.0", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = "0.7.20"
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "limit", "request-id", "sensitive-headers", "set-header", "timeout", "trace", "util"] }
+
+# Database (no TLS: Postgres is only reachable on the internal `data` network, ADR-0012)
+sqlx = { version = "0.9.1", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "time", "uuid"] }
+
+# Money, time, identifiers
+rust_decimal = { version = "1.43.0", features = ["serde-with-str"] }
+time = { version = "0.3.55", features = ["macros", "parsing", "serde"] }
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
+
+# Cryptography (RustCrypto, no hand-rolled primitives)
+aes-gcm = { version = "0.11.1", features = ["zeroize"] }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+secrecy = "0.10.3"
+sha2 = "0.11.3"
+subtle = "2.6.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+# Serialization, errors, CLI, OpenAPI
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+utoipa = "6.0.0"
+
+# Observability
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
+tracing = "0.1.44"
+tracing-opentelemetry = "0.34.0"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+
+# Test-only
+proptest = "1.12.0"
+rust_decimal_macros = "1.40.0"
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that add noise without catching bugs in this codebase.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+# Restriction lints we opt into: no stray debugging, no silent panics in production code.
+dbg_macro = "warn"
+expect_used = "warn"
+panic = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
