@@ -4,7 +4,7 @@
 
 PortFriendLio is a private web app for groups of friends who invest. Each person shares their **PEA** and **CTO** as weights (percentages only). When someone buys or sells, everyone following them sees **what** they traded, **how much as a % of the portfolio**, and **why**. The circle can discuss an idea before anyone trades. Each follower also gets the trade converted to the size of their own budget, then places the order themselves at their own broker.
 
-> **Status: pre-code.** The product spec is settled. The tech stack is next.
+> **Status: pre-code.** The product spec and most of the architecture are settled (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and the [ADRs](docs/adr/)). Implementation starts once the last open decisions are closed.
 
 ## Core principles
 
@@ -26,18 +26,27 @@ PortFriendLio is a private web app for groups of friends who invest. Each person
 ## Documentation
 
 - [`docs/PRODUCT.md`](docs/PRODUCT.md): the full product spec (principles, privacy model, circles, logging, following, data sources, legal, pilot scope, open items).
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the system at a glance (services and networks, key flows, data model, security model, dev environment).
+- [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md): what we protect, who might attack and how (STRIDE per service), the authorization strategy and the residual risks we accept.
+- [`docs/BRAND.md`](docs/BRAND.md): visual identity (Lio the beaver, the "wood & river" palette, typography, app icon and wordmark).
+- [`docs/adr/`](docs/adr/): Architecture Decision Records, one short page per decision with its context, options and consequences.
 
 ## Repository layout
 
 ```
-docs/            Product documentation
-.claude/skills/  Claude Code skills used on this project (e.g. /grill-me)
-skills-lock.json Pinned versions of those skills (restore with `npx skills experimental_install`)
+docs/
+  PRODUCT.md       Product spec
+  ARCHITECTURE.md  System overview, flows, security model
+  THREAT_MODEL.md  Assets, attackers, STRIDE per service, authorization
+  BRAND.md         Mascot, palette, typography
+  adr/             Architecture Decision Records
+.claude/skills/    Claude Code skills used on this project (e.g. /grill-me)
+skills-lock.json   Pinned versions of those skills (restore with `npx skills experimental_install`)
 ```
 
 ## Development
 
-The tech stack hasn't been chosen yet. Setup instructions will go here.
+**Stack:** Next.js (TypeScript, Feature-Sliced Design) for the UI, Rust (Axum + SQLx) for the API, worker and importer, PostgreSQL, Caddy, all run with Docker Compose. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Setup instructions will go here once the code lands.
 
 **Secrets:** never commit `.env` files, keys or credentials. Use a `.env.example` with placeholder values. User uploads and local databases are ignored by `.gitignore` because they contain real portfolio amounts.
 

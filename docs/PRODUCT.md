@@ -1,7 +1,7 @@
 # PortFriendLio — Product spec (v1 & pilot)
 
 > Status: product decisions settled on 2026-12-01 through a grilling session (Q1–Q36).
-> Tech stack: not chosen yet; it's the next discussion.
+> Tech stack and architecture: see [`ARCHITECTURE.md`](ARCHITECTURE.md) and the [ADRs](adr/).
 
 ## 1. Vision
 
@@ -20,6 +20,7 @@ The order itself is always placed by each user at their own broker.
 | Every trade has a why | A reason category is required on every trade. |
 | Nothing publishes itself | Detected trades stay drafts until the owner confirms them. |
 | No broker passwords, ever | The app never asks for, stores or uses broker usernames or passwords. |
+| AI reading is opt-in | Files are only sent to an external AI for users who explicitly opted in, and they can withdraw consent at any time. Without consent, nothing is sent to an AI and manual entry stays available. |
 | Private by default | Invite-only circles, no public discovery. |
 | Honest track records | No deletions, edits stay visible, late logging is flagged. |
 
@@ -65,7 +66,7 @@ The order itself is always placed by each user at their own broker.
 
 ## 7. Portfolios & logging
 
-- **Starting positions**: manual entry (ticker, quantity, average purchase price) or a file upload. Imported positions have no reasons, and performance starts on the import date.
+- **Starting positions**: manual entry (ticker, quantity, average purchase price) or, for users who opted in to AI reading, a file upload. Imported positions have no reasons, and performance starts on the import date.
 - **Logging a trade**: ticker, buy or sell, quantity and price (all private); fees are optional. The app works out the % of the portfolio.
 - **Reason**: a category is **required**, picked in one tap: *new conviction · adding to a position · taking profits · thesis broken · stop-loss · rebalancing · need cash*. Free text is encouraged but optional. Horizon (short, medium or long) and conviction (1–5) are optional.
 - **Cash** shows as a line with its weight. Deposits and withdrawals are logged privately and never appear in the feed. Logging dividends is optional. Stock splits are adjusted automatically.
@@ -109,7 +110,8 @@ The order itself is always placed by each user at their own broker.
 ### Rules
 
 - **Manual entry**: submitting the form confirms the trade, so it's published straight away.
-- **Upload any file** (screenshot, avis d'opéré PDF, CSV, XLSX, statement). AI extracts the lines and they become **drafts** in the owner's inbox. The file goes to an AI provider, is processed, and is deleted; it's never stored.
+- **Upload any file, opt-in only** (screenshot, avis d'opéré PDF, CSV, XLSX, statement). This is only available to users who gave explicit consent to AI reading, which they can withdraw at any time in their settings. AI extracts the lines and they become **drafts** in the owner's inbox. The file goes to an AI provider, is processed, and is deleted; it's never stored.
+- **Without consent**, no file is ever sent to an external AI, and manual entry stays fully available.
 - **Snapshots**: the app compares current holdings with what it expected and creates draft trades for the difference. If the price is unknown, it uses that day's closing price, marked **"estimated"**.
 - Drafts get a reminder after 48 hours and are **never published automatically**.
 - **Every Trade shows its source label.** Only broker APIs and aggregators count as **verified**. During the pilot, no trade is verified.
@@ -135,7 +137,7 @@ Aggregators: **Powens** is the only one covering the PEA side broadly (BoursoBan
 
 ### Roadmap
 
-1. **Pilot**: manual entry plus the file upload box.
+1. **Pilot**: manual entry plus the opt-in AI file upload box.
 2. Dedicated importers for the file formats the pilot group uses most.
 3. **IBKR** via the Flex token each user creates (check IBKR's terms first).
 4. **Powens**, if its quote is acceptable and a lawyer confirms how we'd be licensed.
@@ -153,14 +155,15 @@ Aggregators: **Powens** is the only one covering the PEA side broadly (BoursoBan
 
 - **Who**: the founder plus 5–9 friends who actually trade, including at least one whose portfolio others want to follow. **8 weeks.**
 - **Success**: at the end, **at least half of those sharing still log their trades with a reason**, and **followers say at least one Trade or Idea changed a decision they made**. If that fails, more features won't fix it.
-- **In the pilot**: circles and invite links; portfolios shown as weights; manual trade entry; file upload with the draft inbox; Trades with reasons and threads; Ideas and polls; circle chat; follow budgets and suggested orders; push notifications; each trade's return; the "last confirmed" badge; cash as a balance the owner updates directly.
+- **In the pilot**: circles and invite links; portfolios shown as weights; manual trade entry; opt-in AI file upload with the draft inbox; Trades with reasons and threads; Ideas and polls; circle chat; follow budgets and suggested orders; push notifications; each trade's return; the "last confirmed" badge; cash as a balance the owner updates directly.
 - **After the pilot**: TWR performance against a benchmark, with deposit and dividend logging; daily summary email; co-admins; per-broker importers; live connections (IBKR, then Powens, then Saxo); maybe email forwarding.
 
 ## 15. Open items
 
-- [ ] Tech stack (next discussion)
-- [ ] Market data and FX provider (end-of-day prices, splits, list of PEA-eligible instruments)
-- [ ] AI provider for reading files, and its data-retention terms
+- [x] Tech stack (see [`ARCHITECTURE.md`](ARCHITECTURE.md))
+- [x] Market data and FX provider: EODHD + ECB + OpenFIGI ([ADR-0022](adr/0022-market-data-eodhd-ecb.md)); verify the display licence before the pilot
+- [x] AI provider for reading files: Claude Opus 5.5, opt-in ([ADR-0021](adr/0021-ai-file-reading-claude-opt-in.md))
+- [ ] Check the AI provider's retention terms and write the consent screen wording
 - [ ] Lawyer: suggested orders, aggregator agent status
 - [ ] IBKR terms on Flex tokens used by a third-party app
 - [ ] Powens quote
