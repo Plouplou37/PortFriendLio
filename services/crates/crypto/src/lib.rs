@@ -220,7 +220,13 @@ fn seal(
     let cipher = Aes256Gcm::new_from_slice(key.as_slice()).map_err(|_| CryptoError::KeyLength)?;
     let nonce = Nonce::<Aes256Gcm>::generate();
     let sealed = cipher
-        .encrypt(&nonce, Payload { msg: plaintext, aad: &aad })
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad: &aad,
+            },
+        )
         .map_err(|_| CryptoError::Encrypt)?;
 
     let mut out = Vec::with_capacity(HEADER_LEN + NONCE_LEN + sealed.len());
@@ -250,7 +256,13 @@ fn open(
     let aad = associated_data(header)?;
     let cipher = Aes256Gcm::new_from_slice(key.as_slice()).map_err(|_| CryptoError::KeyLength)?;
     cipher
-        .decrypt(&nonce, Payload { msg: ciphertext, aad: &aad })
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: ciphertext,
+                aad: &aad,
+            },
+        )
         .map(Zeroizing::new)
         .map_err(|_| CryptoError::Decrypt)
 }
@@ -387,7 +399,11 @@ impl DataKey {
     }
 
     /// Encrypts one field value, bound to where it is stored.
-    pub fn encrypt(&self, plaintext: &[u8], context: &FieldContext<'_>) -> Result<Vec<u8>, CryptoError> {
+    pub fn encrypt(
+        &self,
+        plaintext: &[u8],
+        context: &FieldContext<'_>,
+    ) -> Result<Vec<u8>, CryptoError> {
         seal(
             &self.key,
             self.version,
@@ -469,7 +485,10 @@ mod tests {
         assert_eq!(sealed.len(), MIN_SEALED_LEN + 4);
         assert_eq!(sealed[0], FORMAT_V1);
         assert_eq!(sealed[1], 1);
-        assert_eq!(dek.decrypt(&sealed, &context(ROW)).unwrap().as_slice(), b"12.5");
+        assert_eq!(
+            dek.decrypt(&sealed, &context(ROW)).unwrap().as_slice(),
+            b"12.5"
+        );
     }
 
     #[test]
@@ -527,10 +546,22 @@ mod tests {
         let dek = DataKey::generate(KeyVersion::INITIAL);
         let sealed = dek.encrypt(b"10", &context(ROW)).unwrap();
         let elsewhere = [
-            FieldContext { row: OTHER_ROW, ..context(ROW) },
-            FieldContext { column: "price_enc", ..context(ROW) },
-            FieldContext { table: "positions", ..context(ROW) },
-            FieldContext { owner: HUGO, ..context(ROW) },
+            FieldContext {
+                row: OTHER_ROW,
+                ..context(ROW)
+            },
+            FieldContext {
+                column: "price_enc",
+                ..context(ROW)
+            },
+            FieldContext {
+                table: "positions",
+                ..context(ROW)
+            },
+            FieldContext {
+                owner: HUGO,
+                ..context(ROW)
+            },
         ];
         for wrong in elsewhere {
             assert!(
@@ -543,8 +574,16 @@ mod tests {
     #[test]
     fn context_encoding_is_unambiguous() {
         let dek = DataKey::generate(KeyVersion::INITIAL);
-        let split_one = FieldContext { table: "ab", column: "c", ..context(ROW) };
-        let split_two = FieldContext { table: "a", column: "bc", ..context(ROW) };
+        let split_one = FieldContext {
+            table: "ab",
+            column: "c",
+            ..context(ROW)
+        };
+        let split_two = FieldContext {
+            table: "a",
+            column: "bc",
+            ..context(ROW)
+        };
         let sealed = dek.encrypt(b"7", &split_one).unwrap();
         assert!(dek.decrypt(&sealed, &split_two).is_err());
     }
@@ -586,7 +625,10 @@ mod tests {
             .unwrap(wrapped.as_bytes(), CAMILLE, KeyVersion::INITIAL)
             .unwrap();
         assert_eq!(
-            unwrapped.decrypt(&sealed, &context(ROW)).unwrap().as_slice(),
+            unwrapped
+                .decrypt(&sealed, &context(ROW))
+                .unwrap()
+                .as_slice(),
             b"99.95"
         );
     }
@@ -598,7 +640,11 @@ mod tests {
             .wrap(&DataKey::generate(KeyVersion::INITIAL), CAMILLE)
             .unwrap();
 
-        assert!(master.unwrap(wrapped.as_bytes(), HUGO, KeyVersion::INITIAL).is_err());
+        assert!(
+            master
+                .unwrap(wrapped.as_bytes(), HUGO, KeyVersion::INITIAL)
+                .is_err()
+        );
         assert!(
             master
                 .unwrap(wrapped.as_bytes(), CAMILLE, KeyVersion::new(2).unwrap())
@@ -693,7 +739,10 @@ mod tests {
             format!("{wrapped:?}"),
         ] {
             assert!(!rendered.contains(&encoded));
-            assert!(!rendered.contains("171"), "raw key bytes leaked: {rendered}");
+            assert!(
+                !rendered.contains("171"),
+                "raw key bytes leaked: {rendered}"
+            );
             assert!(!rendered.to_lowercase().contains("ab, ab"));
         }
         assert!(format!("{master:?}").contains("[REDACTED]"));

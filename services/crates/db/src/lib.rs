@@ -69,15 +69,21 @@ impl PoolSettings {
 }
 
 /// Builds connection options from a secret URL plus the per-session timeouts.
-pub fn connect_options(url: &SecretString, settings: &PoolSettings) -> Result<PgConnectOptions, DbError> {
-    let options = PgConnectOptions::from_str(url.expose_secret()).map_err(|_| DbError::InvalidUrl)?;
-    Ok(options.application_name(settings.application_name).options([
-        ("statement_timeout", millis(settings.statement_timeout)),
-        (
-            "idle_in_transaction_session_timeout",
-            millis(settings.idle_in_transaction_timeout),
-        ),
-    ]))
+pub fn connect_options(
+    url: &SecretString,
+    settings: &PoolSettings,
+) -> Result<PgConnectOptions, DbError> {
+    let options =
+        PgConnectOptions::from_str(url.expose_secret()).map_err(|_| DbError::InvalidUrl)?;
+    Ok(options
+        .application_name(settings.application_name)
+        .options([
+            ("statement_timeout", millis(settings.statement_timeout)),
+            (
+                "idle_in_transaction_session_timeout",
+                millis(settings.idle_in_transaction_timeout),
+            ),
+        ]))
 }
 
 fn millis(duration: Duration) -> String {

@@ -59,7 +59,12 @@ impl Entry {
         let seal = |column: &str, value: &str| {
             dek.encrypt(
                 value.as_bytes(),
-                &FieldContext { owner, table: "ledger_entries", column, row: id },
+                &FieldContext {
+                    owner,
+                    table: "ledger_entries",
+                    column,
+                    row: id,
+                },
             )
             .unwrap()
         };
@@ -130,10 +135,17 @@ async fn ledger_refuses_update_delete_and_truncate(pool: PgPool) {
         "UPDATE ledger_entries SET ticker = 'XX' WHERE id = $1",
         "DELETE FROM ledger_entries WHERE id = $1",
     ] {
-        let error = sqlx::query(statement).bind(entry.id).execute(&pool).await.unwrap_err();
+        let error = sqlx::query(statement)
+            .bind(entry.id)
+            .execute(&pool)
+            .await
+            .unwrap_err();
         assert_eq!(sqlstate(&error), APPEND_ONLY_VIOLATION, "{statement}");
     }
-    let error = sqlx::query("TRUNCATE ledger_entries").execute(&pool).await.unwrap_err();
+    let error = sqlx::query("TRUNCATE ledger_entries")
+        .execute(&pool)
+        .await
+        .unwrap_err();
     assert_eq!(sqlstate(&error), APPEND_ONLY_VIOLATION);
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_entries")
@@ -162,7 +174,10 @@ async fn ledger_entry_owner_must_own_the_portfolio(pool: PgPool) {
     let portfolio = insert_portfolio(&pool, camille).await;
     let dek = DataKey::generate(KeyVersion::INITIAL);
 
-    let error = Entry::buy(&dek, portfolio, hugo).insert(&pool).await.unwrap_err();
+    let error = Entry::buy(&dek, portfolio, hugo)
+        .insert(&pool)
+        .await
+        .unwrap_err();
     assert_eq!(sqlstate(&error), FOREIGN_KEY_VIOLATION);
 }
 
@@ -202,16 +217,25 @@ async fn corrections_form_a_chain_inside_one_portfolio(pool: PgPool) {
     // A correction must say what it corrects, and a plain entry must not.
     let mut unlinked = Entry::buy(&dek, portfolio, camille);
     unlinked.kind = "correction";
-    assert_eq!(sqlstate(&unlinked.insert(&pool).await.unwrap_err()), CHECK_VIOLATION);
+    assert_eq!(
+        sqlstate(&unlinked.insert(&pool).await.unwrap_err()),
+        CHECK_VIOLATION
+    );
     let mut linked_buy = Entry::buy(&dek, portfolio, camille);
     linked_buy.corrects = Some(original.id);
-    assert_eq!(sqlstate(&linked_buy.insert(&pool).await.unwrap_err()), CHECK_VIOLATION);
+    assert_eq!(
+        sqlstate(&linked_buy.insert(&pool).await.unwrap_err()),
+        CHECK_VIOLATION
+    );
 
     // A correction cannot reach into another portfolio.
     let mut cross = Entry::buy(&dek, other_portfolio, camille);
     cross.kind = "correction";
     cross.corrects = Some(original.id);
-    assert_eq!(sqlstate(&cross.insert(&pool).await.unwrap_err()), FOREIGN_KEY_VIOLATION);
+    assert_eq!(
+        sqlstate(&cross.insert(&pool).await.unwrap_err()),
+        FOREIGN_KEY_VIOLATION
+    );
 
     // The first correction is accepted; a second one of the same entry is not.
     let mut first = Entry::buy(&dek, portfolio, camille);
@@ -221,7 +245,10 @@ async fn corrections_form_a_chain_inside_one_portfolio(pool: PgPool) {
     let mut second = Entry::buy(&dek, portfolio, camille);
     second.kind = "correction";
     second.corrects = Some(original.id);
-    assert_eq!(sqlstate(&second.insert(&pool).await.unwrap_err()), UNIQUE_VIOLATION);
+    assert_eq!(
+        sqlstate(&second.insert(&pool).await.unwrap_err()),
+        UNIQUE_VIOLATION
+    );
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -259,11 +286,12 @@ async fn deleting_the_wrapped_key_shreds_the_amounts(pool: PgPool) {
         column: "quantity_enc",
         row: entry.id,
     };
-    let stored: Vec<u8> = sqlx::query_scalar("SELECT quantity_enc FROM ledger_entries WHERE id = $1")
-        .bind(entry.id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT quantity_enc FROM ledger_entries WHERE id = $1")
+            .bind(entry.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
 
     // Before shredding, the master key opens the stored key, which opens the amount.
     let key = master
@@ -287,7 +315,9 @@ async fn deleting_the_wrapped_key_shreds_the_amounts(pool: PgPool) {
 async fn wrapped_key_header_must_match_its_master_key_version(pool: PgPool) {
     let camille = insert_user(&pool, "Camille").await;
     let master = MasterKey::generate(KeyVersion::INITIAL);
-    let wrapped = master.wrap(&DataKey::generate(KeyVersion::INITIAL), camille).unwrap();
+    let wrapped = master
+        .wrap(&DataKey::generate(KeyVersion::INITIAL), camille)
+        .unwrap();
     let error = sqlx::query(
         "INSERT INTO user_keys (user_id, key_version, master_key_version, wrapped_dek) VALUES ($1, 1, 2, $2)",
     )
@@ -302,10 +332,12 @@ async fn wrapped_key_header_must_match_its_master_key_version(pool: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn emails_are_unique_whatever_the_case(pool: PgPool) {
     insert_user(&pool, "Camille").await;
-    let error = sqlx::query("INSERT INTO users (email, display_name) VALUES ('CAMILLE@example.test', 'Other')")
-        .execute(&pool)
-        .await
-        .unwrap_err();
+    let error = sqlx::query(
+        "INSERT INTO users (email, display_name) VALUES ('CAMILLE@example.test', 'Other')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_err();
     assert_eq!(sqlstate(&error), UNIQUE_VIOLATION);
 }
 
@@ -313,16 +345,19 @@ async fn emails_are_unique_whatever_the_case(pool: PgPool) {
 async fn only_members_can_share_and_leaving_withdraws_the_share(pool: PgPool) {
     let camille = insert_user(&pool, "Camille").await;
     let portfolio = insert_portfolio(&pool, camille).await;
-    let circle: Uuid = sqlx::query_scalar("INSERT INTO circles (name) VALUES ('Lunch club') RETURNING id")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let circle: Uuid =
+        sqlx::query_scalar("INSERT INTO circles (name) VALUES ('Lunch club') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let share = || {
-        sqlx::query("INSERT INTO portfolio_shares (portfolio_id, circle_id, owner_id) VALUES ($1, $2, $3)")
-            .bind(portfolio)
-            .bind(circle)
-            .bind(camille)
-            .execute(&pool)
+        sqlx::query(
+            "INSERT INTO portfolio_shares (portfolio_id, circle_id, owner_id) VALUES ($1, $2, $3)",
+        )
+        .bind(portfolio)
+        .bind(circle)
+        .bind(camille)
+        .execute(&pool)
     };
 
     assert_eq!(sqlstate(&share().await.unwrap_err()), FOREIGN_KEY_VIOLATION);
@@ -362,7 +397,10 @@ async fn outbox_enqueue_is_idempotent(pool: PgPool) {
     tx.commit().await.unwrap();
 
     assert!(first.is_some());
-    assert!(second.is_none(), "a duplicate idempotency key must not enqueue twice");
+    assert!(
+        second.is_none(),
+        "a duplicate idempotency key must not enqueue twice"
+    );
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox")
         .fetch_one(&pool)
         .await
