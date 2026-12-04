@@ -47,6 +47,11 @@ ADRs are **immutable history**. When a decision changes, we don't rewrite the ol
 | [0020](0020-threat-model-and-authorization.md) | Threat model (STRIDE) and central authorization | Accepted |
 | [0021](0021-ai-file-reading-claude-opt-in.md) | Opt-in AI file reading with Claude, behind three locks | Accepted |
 | [0022](0022-market-data-eodhd-ecb.md) | Market data from EODHD, ECB rates and OpenFIGI, cached nightly | Accepted |
+| [0023](0023-invite-only-accounts-founder-bootstrap.md) | Invite-only accounts and founder bootstrap | Accepted |
+| [0024](0024-server-side-sessions-step-up-reauth.md) | Server-side sessions with step-up re-authentication | Accepted |
+| [0025](0025-row-level-security-three-db-roles.md) | Row-level security with three database roles | Accepted |
+| [0026](0026-invitation-links-admin-approval.md) | Invitation links with admin approval | Accepted |
+| [0027](0027-contract-first-api.md) | Contract-first API | Accepted |
 
 ## Pending decisions
 
