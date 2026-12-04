@@ -1,0 +1,92 @@
+{
+  "Metadata": {
+    "description": "Follow your friends’ portfolios: the trades, the weights and the reasons, never the amounts."
+  },
+  "Common": {
+    "skipToContent": "Skip to content",
+    "homeLink": "PortFriendLio, back to home",
+    "primaryNav": "Main navigation"
+  },
+  "LocaleSwitcher": {
+    "label": "Language",
+    "fr": "Français",
+    "en": "English"
+  },
+  "ThemeToggle": {
+    "label": "Change theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
+  },
+  "Change": {
+    "gain": "Up",
+    "loss": "Down",
+    "flat": "Unchanged"
+  },
+  "Trade": {
+    "buy": "Buy",
+    "sell": "Sell",
+    "ofPortfolio": "{weight} of the portfolio",
+    "reason": "Reason",
+    "sinceTrade": "Since the trade"
+  },
+  "Landing": {
+    "eyebrow": "Among friends · PEA and CTO accounts",
+    "title": "Building together, better",
+    "lead": "Share your portfolios as percentages, never in euros. Follow your friends’ trades and, above all, the reasons behind them.",
+    "primaryCta": "How it works",
+    "secondaryCta": "Service status",
+    "inviteOnly": "Invite-only. A pilot among friends is coming soon.",
+    "preview": {
+      "label": "Example of a trade shared in a circle",
+      "caption": "Preview with made-up data",
+      "instrument": "World ETF",
+      "reason": "Rebalancing",
+      "note": "“Using the dip to get back to my target.”"
+    },
+    "principles": {
+      "title": "What will never change",
+      "weights": {
+        "title": "Weights, never amounts",
+        "body": "Friends see the weight of each position. Your euros stay encrypted and visible to you alone."
+      },
+      "reasons": {
+        "title": "Every trade has a why",
+        "body": "Every buy or sell comes with its reason, so the circle can discuss it before and after."
+      },
+      "control": {
+        "title": "You place the order",
+        "body": "The app sizes the order to your own budget. You place it yourself at your broker."
+      },
+      "private": {
+        "title": "Private by default",
+        "body": "Invite-only circles, with no public profiles and no discovery."
+      }
+    }
+  },
+  "Status": {
+    "title": "Service status",
+    "description": "Checks live that the API and its database respond.",
+    "api": "API",
+    "database": "Database",
+    "state": {
+      "checking": "Checking…",
+      "ok": "OK",
+      "unreachable": "Unreachable",
+      "unavailable": "Unavailable"
+    },
+    "version": "Version {version}",
+    "lastChecked": "Last checked at {time}",
+    "refresh": "Check again"
+  },
+  "NotFound": {
+    "title": "Page not found",
+    "body": "This page doesn’t exist or has moved.",
+    "home": "Back to home"
+  },
+  "Footer": {
+    "disclaimer": "PortFriendLio helps friends share ideas. It is not investment advice, and it never places orders on your behalf.",
+    "status": "Service status",
+    "links": "Footer links"
+  }
+}

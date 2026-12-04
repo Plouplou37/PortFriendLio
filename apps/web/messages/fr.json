@@ -1,0 +1,92 @@
+{
+  "Metadata": {
+    "description": "Suivez les portefeuilles de vos amis : les opérations, les poids et les raisons, jamais les montants."
+  },
+  "Common": {
+    "skipToContent": "Aller au contenu",
+    "homeLink": "PortFriendLio, retour à l’accueil",
+    "primaryNav": "Navigation principale"
+  },
+  "LocaleSwitcher": {
+    "label": "Langue",
+    "fr": "Français",
+    "en": "English"
+  },
+  "ThemeToggle": {
+    "label": "Changer de thème",
+    "light": "Clair",
+    "dark": "Sombre",
+    "system": "Système"
+  },
+  "Change": {
+    "gain": "En hausse",
+    "loss": "En baisse",
+    "flat": "Stable"
+  },
+  "Trade": {
+    "buy": "Achat",
+    "sell": "Vente",
+    "ofPortfolio": "{weight} du portefeuille",
+    "reason": "Raison",
+    "sinceTrade": "Depuis l’opération"
+  },
+  "Landing": {
+    "eyebrow": "Entre amis · PEA et CTO",
+    "title": "Ensemble, on construit mieux",
+    "lead": "Partagez vos portefeuilles en pourcentages, jamais en euros. Suivez les achats et les ventes de vos amis, et surtout leurs raisons.",
+    "primaryCta": "Comment ça marche",
+    "secondaryCta": "État du service",
+    "inviteOnly": "Sur invitation uniquement. Un pilote entre amis arrive bientôt.",
+    "preview": {
+      "label": "Exemple d’opération partagée dans un cercle",
+      "caption": "Aperçu avec des données inventées",
+      "instrument": "ETF Monde",
+      "reason": "Rééquilibrage",
+      "note": "« Je profite de la baisse pour revenir à ma cible. »"
+    },
+    "principles": {
+      "title": "Ce qui ne changera jamais",
+      "weights": {
+        "title": "Des pourcentages, jamais des montants",
+        "body": "Vos amis voient le poids de chaque ligne. Vos euros restent chiffrés et ne sont visibles que par vous."
+      },
+      "reasons": {
+        "title": "Chaque opération a sa raison",
+        "body": "Un achat ou une vente arrive toujours avec sa raison, pour en discuter avant et après."
+      },
+      "control": {
+        "title": "Vous passez l’ordre",
+        "body": "L’application calcule l’ordre adapté à votre budget. Vous le passez vous-même chez votre courtier."
+      },
+      "private": {
+        "title": "Privé par défaut",
+        "body": "Des cercles sur invitation, sans profil public ni découverte."
+      }
+    }
+  },
+  "Status": {
+    "title": "État du service",
+    "description": "Vérifie en direct que l’API et sa base de données répondent.",
+    "api": "API",
+    "database": "Base de données",
+    "state": {
+      "checking": "Vérification…",
+      "ok": "OK",
+      "unreachable": "Injoignable",
+      "unavailable": "Indisponible"
+    },
+    "version": "Version {version}",
+    "lastChecked": "Dernière vérification à {time}",
+    "refresh": "Vérifier à nouveau"
+  },
+  "NotFound": {
+    "title": "Page introuvable",
+    "body": "Cette page n’existe pas ou a été déplacée.",
+    "home": "Retour à l’accueil"
+  },
+  "Footer": {
+    "disclaimer": "PortFriendLio aide des amis à partager leurs idées. Ce n’est pas un conseil en investissement, et l’application ne passe jamais d’ordre à votre place.",
+    "status": "État du service",
+    "links": "Liens du pied de page"
+  }
+}

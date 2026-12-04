@@ -1,0 +1,22 @@
+{
+  "name": "portfriendlio",
+  "private": true,
+  "description": "PortFriendLio monorepo: the Next.js web app and its shared TypeScript packages.",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.18.0 <23",
+    "pnpm": ">=10.34.0 <11"
+  },
+  "scripts": {
+    "lint": "pnpm --recursive run lint",
+    "typecheck": "pnpm --recursive run typecheck",
+    "test": "pnpm --recursive run test",
+    "build": "pnpm --recursive run build",
+    "e2e": "pnpm --filter web run e2e",
+    "format": "pnpm --recursive run --if-present format"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}
