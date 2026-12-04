@@ -1,6 +1,7 @@
 # PortFriendLio — Product spec (v1 & pilot)
 
 > Status: product decisions settled on 2026-12-01 through a grilling session (Q1–Q36).
+> Amended on 2026-12-04: user accounts are invite-only ([ADR-0023](adr/0023-invite-only-accounts-founder-bootstrap.md)), and an invite link now creates a join request that a circle admin approves, replacing Q13's direct join ([ADR-0026](adr/0026-invitation-links-admin-approval.md)).
 > Tech stack and architecture: see [`ARCHITECTURE.md`](ARCHITECTURE.md) and the [ADRs](adr/).
 
 ## 1. Vision
@@ -21,12 +22,13 @@ The order itself is always placed by each user at their own broker.
 | Nothing publishes itself | Detected trades stay drafts until the owner confirms them. |
 | No broker passwords, ever | The app never asks for, stores or uses broker usernames or passwords. |
 | AI reading is opt-in | Files are only sent to an external AI for users who explicitly opted in, and they can withdraw consent at any time. Without consent, nothing is sent to an AI and manual entry stays available. |
-| Private by default | Invite-only circles, no public discovery. |
+| Private by default | Invite-only circles and accounts, no public sign-up, no public discovery. |
 | Honest track records | No deletions, edits stay visible, late logging is flagged. |
 
 ## 3. Glossary
 
 - **Circle**: a private, invite-only group of friends. Only members of the circle can see what's shared in it.
+- **Join request**: a request to enter a circle, made through its invite link. A circle admin approves or rejects it; only an approved request makes someone a member.
 - **Portfolio**: one account (one PEA or one CTO) belonging to one user.
 - **Trade**: an executed buy or sell, with its reason, comment thread and source label.
 - **Idea**: a post before a trade, open to discussion, that may become a Trade.
@@ -39,6 +41,7 @@ The order itself is always placed by each user at their own broker.
 ## 4. Audience & scope
 
 - Private, invite-only circles of real friends, roughly 5–50 people each. France-focused, **French UI**. No public profiles or discovery. Users must be 18 or over.
+- **No public sign-up.** A user account can only be created by accepting a circle invitation. The founder's account is created by an admin command on the server ([ADR-0023](adr/0023-invite-only-accounts-founder-bootstrap.md)). Visitors use the public demo, with made-up data and no account.
 - Accounts: **PEA and CTO**. Later: assurance-vie, PER, crypto.
 - Instruments: **stocks and ETFs** on Euronext, the main European exchanges, and US exchanges (CTO only).
 - **Mobile-first web app that installs on the home screen (PWA).** iPhones only allow push notifications for web apps installed this way. Desktop works but isn't the design target. Native apps only if the web app hits its limits.
@@ -58,7 +61,8 @@ The order itself is always placed by each user at their own broker.
 ## 6. Circles
 
 - Whoever creates a circle is its admin. Admins can name co-admins (after the pilot).
-- People join with an invite link, which admins can revoke or regenerate. Admins can remove members.
+- People join with an invite link. Opening it creates a **join request**: the person verifies their email, creates their account if they don't have one yet, and a circle admin **approves or rejects the request in one tap**. A leaked link alone is not enough to get in ([ADR-0026](adr/0026-invitation-links-admin-approval.md)). *This replaces the direct join decided in Q13.*
+- Invite links expire after 7 days, and admins can revoke or regenerate them. Admins can remove members.
 - Anyone can belong to several circles.
 - **Lurkers are allowed**: you can follow people without sharing a portfolio yourself.
 - Sharing a portfolio with a circle is **all or nothing**: weights, trades, reasons, Ideas and performance.
@@ -155,7 +159,7 @@ Aggregators: **Powens** is the only one covering the PEA side broadly (BoursoBan
 
 - **Who**: the founder plus 5–9 friends who actually trade, including at least one whose portfolio others want to follow. **8 weeks.**
 - **Success**: at the end, **at least half of those sharing still log their trades with a reason**, and **followers say at least one Trade or Idea changed a decision they made**. If that fails, more features won't fix it.
-- **In the pilot**: circles and invite links; portfolios shown as weights; manual trade entry; opt-in AI file upload with the draft inbox; Trades with reasons and threads; Ideas and polls; circle chat; follow budgets and suggested orders; push notifications; each trade's return; the "last confirmed" badge; cash as a balance the owner updates directly.
+- **In the pilot**: circles and invite links with admin approval; portfolios shown as weights; manual trade entry; opt-in AI file upload with the draft inbox; Trades with reasons and threads; Ideas and polls; circle chat; follow budgets and suggested orders; push notifications; each trade's return; the "last confirmed" badge; cash as a balance the owner updates directly.
 - **After the pilot**: TWR performance against a benchmark, with deposit and dividend logging; daily summary email; co-admins; per-broker importers; live connections (IBKR, then Powens, then Saxo); maybe email forwarding.
 
 ## 15. Open items
