@@ -76,7 +76,8 @@ Run `just` for the full list.
 | `just down` | Stop and remove the containers; the database and the local CA are kept |
 | `just psql` | `psql` inside the database container (also reads SQL from a pipe: `echo 'select 1' \| just psql`) |
 | `just test` · `just lint` · `just fmt` | Rust and web tests, linters, formatters, as in CI |
-| `just e2e` | Full stack + Playwright |
+| `just e2e` | Full stack + Playwright (expects the API and database healthy) |
+| `just openapi` | Refresh `packages/api-client` from the API's OpenAPI spec after changing an API route; CI fails if you forget |
 | `just check-infra` | Validate Compose, the Caddyfile, the Squid config and the GitHub workflows |
 | `just up-obs` | `just up` plus Grafana and telemetry ([§4](#4-observability)) |
 | `just dev-db` | Only Postgres, published on `127.0.0.1` for native development |

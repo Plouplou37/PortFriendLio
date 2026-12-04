@@ -71,6 +71,17 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      # The web client is generated from packages/api-client/openapi.json. This step
+      # fails when that snapshot no longer matches what the Rust API really serves,
+      # so the front end can't silently drift from the API (ADR-0004).
+      - name: OpenAPI spec matches the web client's snapshot
+        run: |
+          cargo run --package pfl-api --bin api --locked --quiet -- openapi > "$RUNNER_TEMP/openapi.json"
+          if ! diff <(jq --sort-keys . "$RUNNER_TEMP/openapi.json") <(jq --sort-keys . ../packages/api-client/openapi.json); then
+            echo "::error::packages/api-client/openapi.json is out of date with the API. Run 'just openapi' and commit the result."
+            exit 1
+          fi
+
   web:
     name: Web (lint, types, tests, build)
     runs-on: ubuntu-24.04
@@ -141,6 +152,8 @@ jobs:
         run: pnpm e2e
         env:
           BASE_URL: https://localhost:8443
+          # The whole stack is up: the tests expect the API and the database to be healthy.
+          E2E_FULL_STACK: "1"
 
       - name: Stack state and logs
         if: failure()

@@ -117,10 +117,17 @@ fmt:
     cd services && cargo fmt --all
     pnpm run --if-present format
 
-# Browser end-to-end tests against the full stack
+# Browser end-to-end tests against the full stack (they expect the API and database healthy)
 [group('dev')]
 e2e: up
-    BASE_URL="${BASE_URL:-https://localhost:${PFL_HTTPS_PORT:-8443}}" pnpm e2e
+    E2E_FULL_STACK=1 BASE_URL="${BASE_URL:-https://localhost:${PFL_HTTPS_PORT:-8443}}" pnpm e2e
+
+# Refresh the web client from the API's OpenAPI spec (run after changing an API route; CI checks it)
+[group('dev')]
+openapi:
+    cd services && cargo run --package pfl-api --bin api --locked --quiet -- openapi > ../packages/api-client/openapi.json
+    pnpm --filter @portfriendlio/api-client exec prettier --write openapi.json
+    pnpm --filter @portfriendlio/api-client generate
 
 # ── Infrastructure checks ────────────────────────────────────────────────────
 
