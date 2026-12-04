@@ -1,0 +1,26 @@
+# Build context for apps/web/Dockerfile, which is the repository root. BuildKit reads this
+# file instead of the root .dockerignore for that Dockerfile.
+#
+# An allow-list: only the web workspace enters the context, so secrets (infra/secrets,
+# .env files), the Rust services and the Git history never reach the build.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!apps/web
+!packages
+
+# Local installs and build output are rebuilt inside the image.
+**/node_modules
+**/.next
+**/*.tsbuildinfo
+**/next-env.d.ts
+
+# Test reports and anything that may hold local settings or credentials.
+**/playwright-report
+**/test-results
+**/blob-report
+**/.env*
+**/*.pem
+**/*.key
