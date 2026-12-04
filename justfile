@@ -5,7 +5,6 @@
 # Setup and day-to-day usage: docs/RUNBOOK.md.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
-set windows-shell := ["bash", "-euo", "pipefail", "-c"]
 # Load the optional root .env into every recipe (Compose interpolation, ports, RUST_LOG…).
 set dotenv-load := true
 
