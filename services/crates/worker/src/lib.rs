@@ -2,12 +2,14 @@
 //! outbox ([ADR-0011]), with retries, backoff and dead letters.
 //!
 //! It also serves `GET /health` on port 8081 for the container health check. It never
-//! applies migrations: the api owns the schema, and Compose starts the worker only once
-//! the api is healthy.
+//! applies migrations: the one-shot `migrate` job does, and Compose starts the worker
+//! only once it has succeeded. It connects as `pfl_worker`, under row-level security
+//! (ADR-0025).
 //!
 //! [ADR-0011]: https://github.com/Plouplou37/PortFriendLio/blob/main/docs/adr/0011-transactional-outbox-postgres-queue.md
 
 pub mod config;
+pub mod email;
 pub mod outbox;
 
 use std::future::Future;
@@ -53,8 +55,9 @@ async fn health() -> Json<Health> {
     Json(Health::ok(SERVICE, VERSION))
 }
 
-/// The job handlers, one per topic. Wave 1 has none: business handlers (notify
-/// followers, open circle threads) arrive with the features that enqueue them.
+/// The job handlers, one per topic. None yet: `email.send` is registered once its
+/// sender exists ([`email::register`]), and business handlers (notify followers, open
+/// circle threads) arrive with the features that enqueue them.
 pub fn handlers() -> HandlerRegistry {
     HandlerRegistry::new()
 }

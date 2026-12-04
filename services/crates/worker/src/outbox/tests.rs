@@ -1,10 +1,13 @@
-//! Outbox consumer tests. The `#[sqlx::test]` ones run against a fresh, migrated
-//! database each and need `DATABASE_URL` (see `services/README.md`).
+//! Outbox consumer tests. The `#[sqlx::test]` ones run against a fresh database each,
+//! migrated as in production: the api enqueues as `pfl_api`, the consumer runs as
+//! `pfl_worker`, and assertions read through the superuser pool. They need
+//! `DATABASE_URL` pointing at a throwaway Postgres (`just test-db`, `services/README.md`).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pfl_db::outbox::{NewJob, enqueue};
+use pfl_db::testing::TestDb;
 
 use super::*;
 
@@ -97,25 +100,28 @@ impl JobHandler for Hanging {
     }
 }
 
+/// A consumer connected as `pfl_worker`.
 fn consumer(
-    db: &PgPool,
+    db: &TestDb,
     topic: &'static str,
     handler: impl JobHandler,
     settings: OutboxSettings,
 ) -> Consumer {
     let mut registry = HandlerRegistry::new();
     registry.register(topic, handler).unwrap();
-    Consumer::new(db.clone(), registry, settings).unwrap()
+    Consumer::new(db.worker.clone(), registry, settings).unwrap()
 }
 
-async fn add_job(db: &PgPool, topic: &str, key: &str) -> Uuid {
+/// Enqueues a job as the api does, connected as `pfl_api`.
+async fn add_job(db: &TestDb, topic: &str, key: &str) -> Uuid {
     enqueue(
-        db,
+        &db.api,
         &NewJob {
             topic,
             idempotency_key: key,
             payload: serde_json::json!({ "entry_id": key }),
             trace_context: None,
+            scrub_keys: &[],
         },
     )
     .await
@@ -133,7 +139,7 @@ struct Row {
     dead_lettered: bool,
 }
 
-async fn row(db: &PgPool, id: Uuid) -> Row {
+async fn row(db: &TestDb, id: Uuid) -> Row {
     let (status, attempts, last_error, due_in_ms, processed, dead_lettered) =
         sqlx::query_as::<_, (String, i32, Option<String>, f64, bool, bool)>(
             "SELECT status, attempts, last_error,
@@ -142,7 +148,7 @@ async fn row(db: &PgPool, id: Uuid) -> Row {
              FROM outbox WHERE id = $1",
         )
         .bind(id)
-        .fetch_one(db)
+        .fetch_one(&db.admin)
         .await
         .unwrap();
     Row {
@@ -156,16 +162,17 @@ async fn row(db: &PgPool, id: Uuid) -> Row {
 }
 
 /// Makes a job due now, as if its retry delay or lease had elapsed.
-async fn fast_forward(db: &PgPool, id: Uuid) {
+async fn fast_forward(db: &TestDb, id: Uuid) {
     sqlx::query("UPDATE outbox SET available_at = now() WHERE id = $1")
         .bind(id)
-        .execute(db)
+        .execute(&db.admin)
         .await
         .unwrap();
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn a_job_is_processed_once(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn a_job_is_processed_once(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let recorder = Recorder::default();
     let consumer = consumer(&db, "trade.published", recorder.clone(), long_lease());
     let id = add_job(&db, "trade.published", "trade.published:1").await;
@@ -183,14 +190,16 @@ async fn a_job_is_processed_once(db: PgPool) {
         idempotency_key: "trade.published:1",
         payload: serde_json::json!({}),
         trace_context: None,
+        scrub_keys: &[],
     };
-    assert_eq!(enqueue(&db, &duplicate).await.unwrap(), None);
+    assert_eq!(enqueue(&db.api, &duplicate).await.unwrap(), None);
     assert_eq!(consumer.run_once().await.unwrap(), 0);
     assert_eq!(recorder.total(), 1);
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn a_failing_job_is_retried_with_backoff_then_dead_lettered(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn a_failing_job_is_retried_with_backoff_then_dead_lettered(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let failing = Failing::default();
     let consumer = consumer(&db, "push.send", failing.clone(), settings());
     let id = add_job(&db, "push.send", "push.send:1").await;
@@ -229,8 +238,9 @@ async fn a_failing_job_is_retried_with_backoff_then_dead_lettered(db: PgPool) {
     assert_eq!(failing.0.load(Ordering::SeqCst), 3);
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn two_consumers_never_run_the_same_job_twice(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn two_consumers_never_run_the_same_job_twice(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let recorder = Recorder::default();
     let small_batches = OutboxSettings {
         batch_size: 5,
@@ -260,20 +270,21 @@ async fn two_consumers_never_run_the_same_job_twice(db: PgPool) {
     );
     let done: i64 =
         sqlx::query_scalar("SELECT count(*) FROM outbox WHERE status = 'done' AND attempts = 1")
-            .fetch_one(&db)
+            .fetch_one(&db.admin)
             .await
             .unwrap();
     assert_eq!(done, 40);
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn a_row_locked_by_another_transaction_is_skipped(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn a_row_locked_by_another_transaction_is_skipped(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let recorder = Recorder::default();
     let consumer = consumer(&db, "trade.published", recorder.clone(), long_lease());
     let locked = add_job(&db, "trade.published", "trade.published:locked").await;
     let free = add_job(&db, "trade.published", "trade.published:free").await;
 
-    let mut other = db.begin().await.unwrap();
+    let mut other = db.admin.begin().await.unwrap();
     sqlx::query("SELECT id FROM outbox WHERE id = $1 FOR UPDATE")
         .bind(locked)
         .execute(&mut *other)
@@ -294,8 +305,9 @@ async fn a_row_locked_by_another_transaction_is_skipped(db: PgPool) {
     assert_eq!(recorder.calls(locked), 1);
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn a_consumer_whose_lease_expired_cannot_record_a_result(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn a_consumer_whose_lease_expired_cannot_record_a_result(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let consumer = consumer(&db, "trade.published", Recorder::default(), settings());
     let id = add_job(&db, "trade.published", "trade.published:1").await;
 
@@ -323,8 +335,9 @@ async fn a_consumer_whose_lease_expired_cannot_record_a_result(db: PgPool) {
     assert_eq!(row(&db, id).await.status, "done");
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn jobs_whose_last_attempt_never_reported_back_are_dead_lettered(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn jobs_whose_last_attempt_never_reported_back_are_dead_lettered(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let recorder = Recorder::default();
     let consumer = consumer(&db, "trade.published", recorder.clone(), settings());
     let crashed = add_job(&db, "trade.published", "trade.published:crashed").await;
@@ -336,7 +349,7 @@ async fn jobs_whose_last_attempt_never_reported_back_are_dead_lettered(db: PgPoo
                                  ELSE now() + interval '1 minute' END",
     )
     .bind(crashed)
-    .execute(&db)
+    .execute(&db.admin)
     .await
     .unwrap();
 
@@ -352,15 +365,16 @@ async fn jobs_whose_last_attempt_never_reported_back_are_dead_lettered(db: PgPoo
     assert_eq!(recorder.total(), 0);
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn panics_hangs_and_unknown_topics_fail_only_their_own_job(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn panics_hangs_and_unknown_topics_fail_only_their_own_job(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let hanging = Hanging::default();
     let recorder = Recorder::default();
     let mut registry = HandlerRegistry::new();
     registry.register("test.panics", Panicking).unwrap();
     registry.register("test.hangs", hanging.clone()).unwrap();
     registry.register("test.works", recorder.clone()).unwrap();
-    let consumer = Consumer::new(db.clone(), registry, settings()).unwrap();
+    let consumer = Consumer::new(db.worker.clone(), registry, settings()).unwrap();
 
     let panics = add_job(&db, "test.panics", "p").await;
     let hangs = add_job(&db, "test.hangs", "h").await;
@@ -387,8 +401,9 @@ async fn panics_hangs_and_unknown_topics_fail_only_their_own_job(db: PgPool) {
     assert_eq!(row(&db, panics).await.attempts, 2);
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn shutdown_abandons_jobs_that_outlive_the_grace_period(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn shutdown_abandons_jobs_that_outlive_the_grace_period(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let hanging = Hanging::default();
     let consumer = consumer(&db, "test.hangs", hanging.clone(), long_lease());
     let id = add_job(&db, "test.hangs", "h").await;
@@ -416,8 +431,9 @@ async fn shutdown_abandons_jobs_that_outlive_the_grace_period(db: PgPool) {
     assert!(abandoned.due_in_ms > 30_000.0);
 }
 
-#[sqlx::test(migrator = "pfl_db::MIGRATOR")]
-async fn an_idle_consumer_stops_promptly(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn an_idle_consumer_stops_promptly(pool: PgPool) {
+    let db = TestDb::new(pool).await;
     let consumer = consumer(&db, "trade.published", Recorder::default(), long_lease());
     let stop = CancellationToken::new();
     let running = tokio::spawn({
@@ -518,5 +534,85 @@ fn settings_that_cannot_work_are_refused() {
     ];
     for (invalid, expected) in cases {
         assert_eq!(invalid.validate(), Err(expected));
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn finished_jobs_forget_the_keys_their_producer_marked(pool: PgPool) {
+    let db = TestDb::new(pool).await;
+    let recorder = Recorder::default();
+    let failing = Failing::default();
+    let mut registry = HandlerRegistry::new();
+    registry.register("test.works", recorder.clone()).unwrap();
+    registry.register("test.fails", failing.clone()).unwrap();
+    let one_attempt = OutboxSettings {
+        max_attempts: 1,
+        ..long_lease()
+    };
+    let consumer = Consumer::new(db.worker.clone(), registry, one_attempt).unwrap();
+
+    let mut ids = Vec::new();
+    for topic in ["test.works", "test.fails"] {
+        let job = NewJob {
+            topic,
+            idempotency_key: topic,
+            payload: serde_json::json!({
+                "template": "magic_link",
+                "to": "camille@example.test",
+                "params": { "link": "https://localhost:8443/fr/auth/magic?token=secret" },
+            }),
+            trace_context: None,
+            scrub_keys: &["to", "params"],
+        };
+        ids.push(enqueue(&db.api, &job).await.unwrap().unwrap());
+    }
+    assert_eq!(consumer.run_once().await.unwrap(), 2);
+
+    for (id, status) in ids.into_iter().zip(["done", "dead"]) {
+        let (actual, payload): (String, serde_json::Value) =
+            sqlx::query_as("SELECT status, payload FROM outbox WHERE id = $1")
+                .bind(id)
+                .fetch_one(&db.admin)
+                .await
+                .unwrap();
+        assert_eq!(actual, status);
+        assert_eq!(
+            payload,
+            serde_json::json!({ "template": "magic_link" }),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_job_names_the_user_it_acts_for() {
+    let job = |payload: serde_json::Value| Job {
+        id: Uuid::nil(),
+        topic: "test.user".to_owned(),
+        payload,
+        idempotency_key: "k".to_owned(),
+        attempt: 1,
+        trace_context: None,
+    };
+    let user = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+    assert_eq!(
+        job(serde_json::json!({ "user_id": "01234567-89ab-cdef-0123-456789abcdef" }))
+            .acting_user()
+            .unwrap(),
+        Some(pfl_db::UserId::new(user))
+    );
+    assert_eq!(job(serde_json::json!({})).acting_user().unwrap(), None);
+    assert_eq!(
+        job(serde_json::json!({ "user_id": null }))
+            .acting_user()
+            .unwrap(),
+        None
+    );
+    for bad in [serde_json::json!("not-a-uuid"), serde_json::json!(42)] {
+        assert!(
+            job(serde_json::json!({ "user_id": bad }))
+                .acting_user()
+                .is_err()
+        );
     }
 }
