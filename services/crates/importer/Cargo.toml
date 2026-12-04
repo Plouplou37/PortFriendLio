@@ -1,0 +1,38 @@
+[package]
+name = "pfl-importer"
+description = "Sandboxed reader of untrusted broker files: no database, no keys, one way out (ADR-0012, ADR-0021)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "importer"
+path = "src/main.rs"
+
+# Never add sqlx, pfl-db or pfl-crypto here: this service parses untrusted files and must
+# hold no database credentials and no keys. `tests/boundaries.rs` and `deny.toml` enforce it.
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+http.workspace = true
+pfl-domain.workspace = true
+pfl-platform.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

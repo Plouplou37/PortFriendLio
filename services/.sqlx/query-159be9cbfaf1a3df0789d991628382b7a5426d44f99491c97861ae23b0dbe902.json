@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE outbox\n                SET available_at = now() + $3 * interval '1 millisecond', last_error = $4\n                WHERE id = $1 AND attempts = $2 AND status = 'pending'\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Float8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "159be9cbfaf1a3df0789d991628382b7a5426d44f99491c97861ae23b0dbe902"
+}

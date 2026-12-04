@@ -1,0 +1,73 @@
+# cargo-deny: supply-chain checks run by CI's security job (`cargo deny check`, from
+# services/). Docs: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Platforms we build on or for; dependencies used only by other targets are not checked.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Any RustSec vulnerability fails the check. Unmaintained and yanked crates fail it too,
+# wherever they sit in the tree: an abandoned transitive dependency is still our code.
+yanked = "deny"
+unmaintained = "all"
+ignore = []
+
+[licenses]
+# Permissive licenses only.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+[licenses.private]
+# Workspace crates are `publish = false` and carry no license field.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between workspace crates have no version requirement.
+allow-wildcard-paths = true
+highlight = "all"
+
+# Security boundaries: each crate below may only be a direct dependency of the listed
+# "wrappers". Above all, the importer parses untrusted files and must never link
+# database or key code (ADR-0012), whatever a future dependency pulls in.
+deny = [
+    { crate = "sqlx", wrappers = [
+        "pfl-db",
+        "pfl-api",
+        "pfl-worker",
+    ], reason = "only the api and the worker talk to Postgres (ADR-0012)" },
+    { crate = "pfl-db", wrappers = [
+        "pfl-api",
+        "pfl-worker",
+    ], reason = "the importer has no database access (ADR-0012)" },
+    { crate = "pfl-crypto", wrappers = [
+        "pfl-api",
+        "pfl-worker",
+        "pfl-db", # dev-dependency: schema tests seal real ciphertexts
+    ], reason = "only the api and the worker hold the master key (ADR-0007)" },
+    { crate = "aes-gcm", wrappers = [
+        "pfl-crypto",
+    ], reason = "all encryption goes through pfl-crypto's versioned ciphertext format (ADR-0007)" },
+]
+
+[sources]
+# crates.io only: no git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,5 @@
+# Build context for services/Dockerfile. Keep .sqlx: the build checks queries offline.
+target/
+**/*.rs.bk
+**/.env
+**/.env.*
