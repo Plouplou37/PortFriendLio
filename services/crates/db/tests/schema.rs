@@ -1,14 +1,18 @@
 //! The schema's safety rules, checked against a real Postgres.
 //!
-//! Each `#[sqlx::test]` gets a fresh database with every migration applied. These tests
-//! need `DATABASE_URL` pointing at a Postgres server (see `services/README.md`).
+//! Each `#[sqlx::test]` gets a fresh database, which `TestDb::new` migrates as
+//! `pfl_migrator`, exactly like the `migrate` job. Fixtures and assertions here go through
+//! the superuser pool: these tests are about constraints, not access rules (see `rls.rs`).
+//! They need `DATABASE_URL` pointing at a throwaway Postgres (`just test-db`, see
+//! `services/README.md`).
 
 // Test helpers outside `#[test]` functions are still test code.
 #![allow(clippy::unwrap_used)]
 
 use pfl_crypto::{DataKey, FieldContext, KeyVersion, MasterKey};
+use pfl_db::APPEND_ONLY_VIOLATION;
 use pfl_db::outbox::{NewJob, enqueue};
-use pfl_db::{APPEND_ONLY_VIOLATION, MIGRATOR};
+use pfl_db::testing::TestDb;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -99,8 +103,9 @@ impl Entry {
     }
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn migrations_create_every_table(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables
          WHERE table_schema = 'public' AND table_name NOT LIKE '\\_sqlx%' ORDER BY 1",
@@ -111,20 +116,30 @@ async fn migrations_create_every_table(pool: PgPool) {
     assert_eq!(
         tables,
         [
+            "circle_invites",
             "circle_members",
             "circles",
+            "enrollment_tokens",
+            "join_requests",
             "ledger_entries",
+            "magic_link_tokens",
             "outbox",
             "portfolio_shares",
             "portfolios",
+            "recovery_codes",
+            "sessions",
+            "totp_secrets",
             "user_keys",
             "users",
+            "webauthn_challenges",
+            "webauthn_credentials",
         ]
     );
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn ledger_refuses_update_delete_and_truncate(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let camille = insert_user(&pool, "Camille").await;
     let portfolio = insert_portfolio(&pool, camille).await;
     let dek = DataKey::generate(KeyVersion::INITIAL);
@@ -155,8 +170,9 @@ async fn ledger_refuses_update_delete_and_truncate(pool: PgPool) {
     assert_eq!(count, 1);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn ledger_rejects_plaintext_amounts(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let camille = insert_user(&pool, "Camille").await;
     let portfolio = insert_portfolio(&pool, camille).await;
     let dek = DataKey::generate(KeyVersion::INITIAL);
@@ -167,8 +183,9 @@ async fn ledger_rejects_plaintext_amounts(pool: PgPool) {
     assert_eq!(sqlstate(&error), CHECK_VIOLATION);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn ledger_entry_owner_must_own_the_portfolio(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let camille = insert_user(&pool, "Camille").await;
     let hugo = insert_user(&pool, "Hugo").await;
     let portfolio = insert_portfolio(&pool, camille).await;
@@ -181,8 +198,9 @@ async fn ledger_entry_owner_must_own_the_portfolio(pool: PgPool) {
     assert_eq!(sqlstate(&error), FOREIGN_KEY_VIOLATION);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn ledger_rejects_entries_in_the_future(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let camille = insert_user(&pool, "Camille").await;
     let portfolio = insert_portfolio(&pool, camille).await;
     let dek = DataKey::generate(KeyVersion::INITIAL);
@@ -205,8 +223,9 @@ async fn ledger_rejects_entries_in_the_future(pool: PgPool) {
     assert_eq!(sqlstate(&error), CHECK_VIOLATION);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn corrections_form_a_chain_inside_one_portfolio(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let camille = insert_user(&pool, "Camille").await;
     let portfolio = insert_portfolio(&pool, camille).await;
     let other_portfolio = insert_portfolio(&pool, camille).await;
@@ -251,8 +270,9 @@ async fn corrections_form_a_chain_inside_one_portfolio(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn deleting_the_wrapped_key_shreds_the_amounts(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let master = MasterKey::generate(KeyVersion::INITIAL);
     let camille = insert_user(&pool, "Camille").await;
     let portfolio = insert_portfolio(&pool, camille).await;
@@ -311,8 +331,9 @@ async fn deleting_the_wrapped_key_shreds_the_amounts(pool: PgPool) {
     assert!(replacement.decrypt(&stored, &context).is_err());
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn wrapped_key_header_must_match_its_master_key_version(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let camille = insert_user(&pool, "Camille").await;
     let master = MasterKey::generate(KeyVersion::INITIAL);
     let wrapped = master
@@ -329,8 +350,9 @@ async fn wrapped_key_header_must_match_its_master_key_version(pool: PgPool) {
     assert_eq!(sqlstate(&error), CHECK_VIOLATION);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn emails_are_unique_whatever_the_case(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     insert_user(&pool, "Camille").await;
     let error = sqlx::query(
         "INSERT INTO users (email, display_name) VALUES ('CAMILLE@example.test', 'Other')",
@@ -341,8 +363,9 @@ async fn emails_are_unique_whatever_the_case(pool: PgPool) {
     assert_eq!(sqlstate(&error), UNIQUE_VIOLATION);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn only_members_can_share_and_leaving_withdraws_the_share(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let camille = insert_user(&pool, "Camille").await;
     let portfolio = insert_portfolio(&pool, camille).await;
     let circle: Uuid =
@@ -383,13 +406,15 @@ async fn only_members_can_share_and_leaving_withdraws_the_share(pool: PgPool) {
     assert_eq!(shares, 0);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn outbox_enqueue_is_idempotent(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let job = NewJob {
         topic: "trade.published",
         idempotency_key: "trade.published:0001",
         payload: serde_json::json!({ "entry_id": Uuid::new_v4() }),
         trace_context: None,
+        scrub_keys: &[],
     };
     let mut tx = pool.begin().await.unwrap();
     let first = enqueue(&mut *tx, &job).await.unwrap();
@@ -408,13 +433,15 @@ async fn outbox_enqueue_is_idempotent(pool: PgPool) {
     assert_eq!(count, 1);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn outbox_job_vanishes_with_a_rolled_back_transaction(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     let job = NewJob {
         topic: "trade.published",
         idempotency_key: "trade.published:rolled-back",
         payload: serde_json::json!({}),
         trace_context: None,
+        scrub_keys: &[],
     };
     let mut tx = pool.begin().await.unwrap();
     enqueue(&mut *tx, &job).await.unwrap();
@@ -427,8 +454,9 @@ async fn outbox_job_vanishes_with_a_rolled_back_transaction(pool: PgPool) {
     assert_eq!(count, 0);
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
+#[sqlx::test(migrations = false)]
 async fn outbox_rejects_malformed_jobs(pool: PgPool) {
+    let pool = TestDb::new(pool).await.admin;
     for (topic, payload) in [
         ("Trade Published", serde_json::json!({})),
         ("trade", serde_json::json!({})),
@@ -439,6 +467,7 @@ async fn outbox_rejects_malformed_jobs(pool: PgPool) {
             idempotency_key: "k",
             payload,
             trace_context: None,
+            scrub_keys: &[],
         };
         let error = enqueue(&pool, &job).await.unwrap_err();
         assert_eq!(sqlstate(&error), CHECK_VIOLATION, "{topic}");

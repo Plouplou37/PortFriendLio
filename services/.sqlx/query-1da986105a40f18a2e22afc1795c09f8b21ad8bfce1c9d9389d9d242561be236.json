@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE outbox\n            SET status = 'dead',\n                dead_lettered_at = now(),\n                last_error = coalesce(last_error, 'attempts exhausted without a result'),\n                payload = payload - scrub_keys\n            WHERE status = 'pending' AND attempts >= $1 AND available_at <= now()\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1da986105a40f18a2e22afc1795c09f8b21ad8bfce1c9d9389d9d242561be236"
+}

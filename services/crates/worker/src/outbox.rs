@@ -20,6 +20,12 @@
 //!   panic or a hang fails that one job and nothing else.
 //! * **No ordering.** Jobs are claimed oldest first, but run concurrently and may be
 //!   retried, so handlers must not assume any order between jobs.
+//! * **Scrubbing.** When a job is done or dead-lettered, the payload keys its producer
+//!   listed in `scrub_keys` (an email's address and link) are deleted from it.
+//! * **Acting for a user.** The worker connects as `pfl_worker`, under row-level
+//!   security. A job that acts for one user carries `"user_id"` in its payload
+//!   ([`Job::acting_user`]) and its handler runs every query through
+//!   `pfl_db::rls::with_user`, exactly like the api.
 //!
 //! The database clock (`now()`) is the only clock involved, so consumers on different
 //! machines never disagree about what is due.
@@ -58,6 +64,22 @@ pub struct Job {
     pub attempt: i32,
     /// W3C trace context of the request that created the job.
     pub trace_context: Option<serde_json::Value>,
+}
+
+impl Job {
+    /// The user this job acts for: the payload's `"user_id"`, if any. Handlers that touch
+    /// user data run their queries under it (`pfl_db::rls::with_user`); a payload whose
+    /// `user_id` is not a UUID fails the job.
+    pub fn acting_user(&self) -> Result<Option<pfl_db::UserId>, JobError> {
+        match self.payload.get("user_id") {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(raw)) => raw
+                .parse::<Uuid>()
+                .map(|id| Some(pfl_db::UserId::new(id)))
+                .map_err(|_| JobError::new("payload user_id is not a UUID")),
+            Some(_) => Err(JobError::new("payload user_id is not a string")),
+        }
+    }
 }
 
 /// A handler failure. The message is stored in `outbox.last_error`, so it must not contain
@@ -422,7 +444,8 @@ impl Consumer {
         let updated = sqlx::query!(
             r#"
             UPDATE outbox
-            SET status = 'done', processed_at = now(), last_error = NULL
+            SET status = 'done', processed_at = now(), last_error = NULL,
+                payload = payload - scrub_keys
             WHERE id = $1 AND attempts = $2 AND status = 'pending'
             "#,
             job.id,
@@ -445,7 +468,8 @@ impl Consumer {
             sqlx::query!(
                 r#"
                 UPDATE outbox
-                SET status = 'dead', dead_lettered_at = now(), last_error = $3
+                SET status = 'dead', dead_lettered_at = now(), last_error = $3,
+                    payload = payload - scrub_keys
                 WHERE id = $1 AND attempts = $2 AND status = 'pending'
                 "#,
                 job.id,
@@ -487,7 +511,8 @@ impl Consumer {
             UPDATE outbox
             SET status = 'dead',
                 dead_lettered_at = now(),
-                last_error = coalesce(last_error, 'attempts exhausted without a result')
+                last_error = coalesce(last_error, 'attempts exhausted without a result'),
+                payload = payload - scrub_keys
             WHERE status = 'pending' AND attempts >= $1 AND available_at <= now()
             "#,
             i32::from(self.settings.max_attempts),

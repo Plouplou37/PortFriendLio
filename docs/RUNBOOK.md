@@ -10,18 +10,29 @@
 | The app | `https://localhost:8443` |
 | Plain HTTP | `http://localhost:8080` → `308` to HTTPS |
 | Grafana *(observability profile)* | `http://127.0.0.1:3001` |
-| Postgres *(only with `just dev-db`)* | `127.0.0.1:5432`, user and database `portfriendlio` |
+| Postgres *(only with `just dev-db`)* | `127.0.0.1:5432`, database `portfriendlio`; a native api connects as `pfl_api` ([§3](#native-development)) |
+| Test database *(only with `just test-db`)* | `postgres://pfl_test:pfl-test-only@127.0.0.1:55439/pfl_test` (throwaway, in memory) |
 
 Everything is published on `127.0.0.1` only: nothing is reachable from your network unless you set it up on purpose ([phone testing](#5-test-on-a-phone-over-tailscale)).
+
+> **One-time upgrade: reset the local database.** The stack now connects to Postgres through three roles (`pfl_migrator`, `pfl_api`, `pfl_worker`, [§3](#database-roles-and-migrations)). Postgres creates them **only when its volume is first initialised**, so a database volume created before this change has none of them: `just up` stops at the migrate job (`password authentication failed for user "pfl_migrator"`) and the api and the worker never start. Reset it once:
+>
+> ```bash
+> just nuke     # deletes the database and Caddy's local CA (trust the new CA afterwards, §2)
+> just up
+> ```
+>
+> `just gen-secrets` (run by `just up`) adds the new secret files. The old `infra/secrets/database_url.txt` is no longer used: delete it.
 
 ## 1. Prerequisites
 
 | Tool | Version | Needed for |
 |---|---|---|
 | Docker Engine with the Compose v2 plugin (`docker compose`) | Engine 25 or later (healthcheck `start_interval`); any current Docker Desktop | Everything |
-| [just](https://github.com/casey/just) | 1.27 or later (recipe groups) | Every command below |
+| [just](https://github.com/casey/just) | 1.44 or later (recipe groups, `[script]`) | Every command below |
 | Bash | Git Bash on Windows (ships with Git for Windows) | `just` runs its recipes in bash |
 | rustup | The toolchain is pinned in `services/rust-toolchain.toml` | Native Rust development and tests |
+| sqlx-cli | Same minor version as the `sqlx` crate (`cargo install sqlx-cli --locked`) | `just sqlx-prepare` only |
 | Node.js + pnpm | Node 22 LTS; pnpm from `packageManager` (`corepack enable`) | Native web development, end-to-end tests |
 | Tailscale | Any | Optional: testing on a phone |
 
@@ -41,8 +52,9 @@ Everything is published on `127.0.0.1` only: nothing is reachable from your netw
    ```bash
    just up
    ```
-   It builds the images, starts every service and waits until all of them report healthy. The first build takes several minutes.
+   It builds the images, applies the database migrations, starts every service and waits until all of them report healthy. The first build takes several minutes.
 6. **Trust Caddy's local certificate authority, once** (see below), then open `https://localhost:8443`.
+7. **Create your account** with `just founder` ([below](#create-the-founder-account)).
 
 ### Trust the local certificate authority
 
@@ -64,14 +76,31 @@ The exact name (`Caddy Local Authority - <year> ECC Root`) is printed by `openss
 
 > **Warning.** This root can sign a certificate for **any** domain, not only `localhost`, and its private key sits in the `caddy_data` volume. Whoever can read that volume could impersonate any website to your browser. Trust it only on your own machine, and remove the trust when you stop working on PortFriendLio, or before `just nuke` (which creates a new root).
 
+### Create the founder account
+
+The first account is created from the command line, never from a public sign-up page:
+
+```bash
+just founder email=you@example.test name="Alex"            # locale defaults to fr
+just founder you@example.test "Alex" en                    # the same, by position
+```
+
+It runs `api admin create-founder` in a one-off container (`docker compose run`, which starts Postgres and the migrate job first if needed) and prints a **one-time enrollment link** on stdout:
+
+- valid **24 hours**, for a **single use**: open it in the browser where you will sign in, and treat it like a password until then;
+- running the command again before you have enrolled issues a fresh link and invalidates the previous one;
+- once the founder has enrolled, the command refuses to run.
+
 ## 3. Daily commands
 
 Run `just` for the full list.
 
 | Command | What it does |
 |---|---|
-| `just up` | Build what changed, start everything, wait until healthy |
-| `just ps` | Containers and their health |
+| `just up` | Build what changed, apply pending migrations, start everything, wait until healthy |
+| `just ps` | Containers and their health, and the exit code of the migrate job |
+| `just migrate` | Apply pending migrations only (the one-shot `migrate` job), e.g. after pulling |
+| `just founder email=… name=…` | Create the founder account and print its enrollment link ([§2](#create-the-founder-account)) |
 | `just logs [service…]` | Follow the logs, e.g. `just logs api worker` |
 | `just down` | Stop and remove the containers; the database and the local CA are kept |
 | `just psql` | `psql` inside the database container (also reads SQL from a pipe: `echo 'select 1' \| just psql`) |
@@ -81,21 +110,43 @@ Run `just` for the full list.
 | `just check-infra` | Validate Compose, the Caddyfile, the Squid config and the GitHub workflows |
 | `just up-obs` | `just up` plus Grafana and telemetry ([§4](#4-observability)) |
 | `just dev-db` | Only Postgres, published on `127.0.0.1` for native development |
+| `just test-db` · `just sqlx-prepare` | Throwaway test database; refresh the sqlx query cache ([below](#tests-and-the-sqlx-cache)) |
 | `just ca-cert` | Export Caddy's local root certificate |
 | `just nuke` | Delete containers **and volumes** (database, local CA); asks first |
 
 **Raw Compose commands** (`docker compose -f infra/compose.yaml …`) don't read the root `.env`; add `--env-file .env` when you have one. That matters for `up`: without it, containers are recreated with the default ports and origin. `restart`, `exec` and `logs` don't care.
 
+### Database roles and migrations
+
+Each service reaches Postgres as its own role, with its own password file ([ADR-0025](adr/0025-row-level-security-three-db-roles.md)). `pfl_migrator` owns the database and the schema, and only the one-shot `migrate` job uses it. `pfl_api` and `pfl_worker` own nothing and have `NOBYPASSRLS`: the processes that serve requests and run background jobs can neither change the schema nor bypass row-level security. The bootstrap superuser `portfriendlio` never leaves the Postgres container (`just psql` uses it from inside). [`infra/postgres/initdb/10-app-roles.sh`](../infra/postgres/initdb/10-app-roles.sh) creates the roles **when the database volume is first initialised, and only then**; privileges and row-level security policies come with the migrations.
+
+Start order: postgres → **migrate** → api → web, worker → caddy; egress → importer. `just up` runs the migrate job every time (with nothing pending it does nothing) and starts the api and the worker only once it has exited `0`. `just migrate` runs it alone; like every Compose command here it rebuilds the image first, so it applies the migrations of the code you have checked out.
+
 ### Native development
 
-`just dev-db` starts only Postgres and publishes it on `127.0.0.1:${PFL_DB_PORT:-5432}`, for `cargo run`, `cargo test` and `sqlx` on the host:
+`just dev-db` starts only the stack's Postgres and publishes it on `127.0.0.1:${PFL_DB_PORT:-5432}`, for `cargo run` on the host. A native api connects as `pfl_api`, like the container:
 
 ```bash
 just dev-db
-export DATABASE_URL="postgres://portfriendlio:$(cat infra/secrets/db_password.txt)@localhost:5432/portfriendlio"
+export DATABASE_URL="postgres://pfl_api:$(cat infra/secrets/api_db_password.txt)@localhost:5432/portfriendlio"
 ```
 
-`just test-rust` does both for you. It is the same database as the full stack (one `pgdata` volume): `just up` afterwards recreates the Postgres container without the published port, and the data stays.
+The api doesn't migrate: the schema comes from the migrate job. It is already there if you ran `just up` since the last migration was added (same `pgdata` volume). Otherwise run `just migrate`, then `just dev-db` again: Compose commands without the dev override (`just up`, `just migrate`, `just founder`) recreate the Postgres container without its published port. The data stays.
+
+### Tests and the sqlx cache
+
+Tests never run against the stack's database (its roles have real passwords), but against a throwaway Postgres in memory:
+
+```bash
+just test-db         # start it on 127.0.0.1:${PFL_TEST_DB_PORT:-55439} and print its URL
+just test-rust       # start it if needed, then cargo test against it
+just sqlx-prepare    # after changing a query or a migration: refresh services/.sqlx, then commit it
+```
+
+- Its credentials are fixed and published: `postgres://pfl_test:pfl-test-only@127.0.0.1:55439/pfl_test`. It listens on loopback only and holds nothing real. The Rust test helpers create `pfl_migrator`, `pfl_api` and `pfl_worker` there themselves.
+- Its data lives in a tmpfs: `just down` wipes it, and the next `just test-db` starts from an empty cluster.
+- `just sqlx-prepare` creates the three roles (`services/crates/db/src/testing/roles.sql`), applies the migrations with `sqlx migrate run`, then runs `cargo sqlx prepare`. CI and the image builds compile against the committed `.sqlx/` (`SQLX_OFFLINE=true`), with no database.
+- An exported `DATABASE_URL` (or one in `.env`) overrides the test URL in `just test-rust`. Point it only at a throwaway database.
 
 The native Next.js dev server listens on port 3000: open it as `http://127.0.0.1:3000`, not `localhost` ([why](#a-localhost-page-is-forced-to-https)).
 
@@ -161,23 +212,29 @@ The secrets are files in `infra/secrets/`; `just gen-secrets` recreates only the
 | Secret | How |
 |---|---|
 | `internal_token` | Safe at any time: `rm infra/secrets/internal_token.txt && just gen-secrets`, then `docker compose -f infra/compose.yaml restart api importer`. |
-| `db_password` (keep the data) | Postgres reads the password file only when its volume is first created, so the role's password must be changed too. See below. |
-| `db_password` (throw the data away) | `just nuke`, `rm infra/secrets/db_password.txt infra/secrets/database_url.txt`, `just up`. |
+| `migrator_db_password`, `api_db_password`, `worker_db_password` (keep the data) | Postgres reads them only when its volume is first created, so the role's password must be changed too, then the URL file rebuilt and the service restarted. See below. |
+| `db_password` (keep the data) | Same procedure for the bootstrap superuser `portfriendlio`. No service connects with it: nothing to restart. |
+| Any database password (throw the data away) | `just nuke`, delete the password file and its `_database_url.txt` if it has one, `just up`. |
 | `anthropic_api_key` | Write the key without echoing it or leaving it in your shell history, then restart the importer (below). Empty the file (`: > infra/secrets/anthropic_api_key.txt`) to turn AI file reading off. |
 | `master_key` | **Never replace it.** It unwraps every per-user data key: a new one makes every encrypted amount unreadable. Rotating it means re-wrapping every data key under a new master key ([ADR-0007](adr/0007-app-level-envelope-encryption.md)); that procedure isn't built yet. If the key leaks, treat it as an incident. If it is lost with no copy, the encrypted amounts are gone for good. |
 
-**`db_password`, keeping the data** (stack running):
+**A role's password, keeping the data** (stack running). Here `pfl_api`; for the others replace `api` with `worker` or `migrator`:
 
 ```bash
-rm infra/secrets/db_password.txt infra/secrets/database_url.txt
-just gen-secrets
-# Set the new password on the role. It goes through stdin, never on a command line.
-printf "ALTER ROLE portfriendlio PASSWORD '%s';\n" "$(cat infra/secrets/db_password.txt)" \
-  | docker compose -f infra/compose.yaml exec -T postgres psql --username=portfriendlio --dbname=portfriendlio
-docker compose -f infra/compose.yaml restart api worker
+rm infra/secrets/api_db_password.txt infra/secrets/api_database_url.txt
+just gen-secrets                 # a new password, and the URL rebuilt from it
+# Set it on the role. It goes through stdin, never on a command line; the SET keeps
+# the statement, password included, out of the server log if it fails.
+printf "SET log_min_error_statement = panic;\nALTER ROLE pfl_api PASSWORD '%s';\n" \
+    "$(cat infra/secrets/api_db_password.txt)" \
+  | docker compose -f infra/compose.yaml exec -T postgres \
+      psql -v ON_ERROR_STOP=1 --quiet --username=portfriendlio --dbname=portfriendlio
+docker compose -f infra/compose.yaml restart api
 ```
 
-Open connections keep working until the api and the worker restart with the new `database_url`.
+Restart the service that uses the role: `api` or `worker`. Open connections keep working until it restarts with the new URL. For `pfl_migrator` there is nothing to restart: the next `just migrate` or `just up` uses the new URL.
+
+**`db_password`, keeping the data:** the same, with `infra/secrets/db_password.txt` alone (it has no URL file) and `ALTER ROLE portfriendlio`, and no restart.
 
 **`anthropic_api_key`:**
 
@@ -212,15 +269,26 @@ just logs api                                                 # what the service
 docker inspect --format '{{json .State.Health}}' portfriendlio-api-1   # the last healthcheck results
 ```
 
-Containers are named `portfriendlio-<service>-1`. A service that depends on an unhealthy one never starts (start order: postgres → api → web, worker → caddy; egress → importer).
+Containers are named `portfriendlio-<service>-1`. A service that depends on an unhealthy one never starts (start order: postgres → migrate → api → web, worker → caddy; egress → importer).
 
-#### "password authentication failed for user portfriendlio"
+#### "password authentication failed for user "pfl_api"" (or `pfl_worker`, `pfl_migrator`)
 
-`db_password.txt` and `database_url.txt` were regenerated after the database volume was created, so they no longer match the role's password. Restore the old files, set the new password on the role ([Rotate a secret](#rotate-a-secret)), or, if the data is disposable, `just nuke` then `just up`.
+The api, the worker or the migrate job can't log in. Two causes:
+
+- **The database volume predates the three roles.** `just logs postgres` shows `Role "pfl_api" does not exist`. The roles are created only when the volume is first initialised: `just nuke`, then `just up` (the one-time upgrade at the top of this page).
+- **The password files were regenerated** after the volume was created, so they no longer match the role. Restore the old files, set the new password on the role ([Rotate a secret](#rotate-a-secret)), or, if the data is disposable, `just nuke` then `just up`.
+
+#### The migrate job failed: api and worker never start
+
+`just up` stops with `service "migrate" didn't complete successfully: exit 1`; `just ps` shows `migrate` as `Exited (1)` and the api and the worker as `Created`. `just logs migrate` says why. Fix the cause, then `just up` again: it runs the job again and starts the rest once it succeeds.
+
+#### "Found orphan containers ([portfriendlio-postgres-test-1])"
+
+Harmless. The test database from `just test-db` is defined in `infra/compose.dev.yaml` only, so commands that use `infra/compose.yaml` alone (`just up`, `just migrate`…) don't know it. `just down` removes it.
 
 #### "port is already allocated" / "address already in use"
 
-Another program uses 8443, 8080, 3001 or 5432. Find it with `netstat -ano | findstr :8443` (Windows; the last column is the process id) or `lsof -i :8443` (macOS, Linux). Or move PortFriendLio: set `PFL_HTTPS_PORT` in `.env` **and** `PUBLIC_ORIGIN` to match (`https://localhost:<port>`), then `just up`.
+Another program uses 8443, 8080, 3001, 5432 or 55439 (test database). Find it with `netstat -ano | findstr :8443` (Windows; the last column is the process id) or `lsof -i :8443` (macOS, Linux). Or move PortFriendLio: set `PFL_HTTPS_PORT` in `.env` **and** `PUBLIC_ORIGIN` to match (`https://localhost:<port>`), then `just up`.
 
 #### A localhost page is forced to HTTPS
 

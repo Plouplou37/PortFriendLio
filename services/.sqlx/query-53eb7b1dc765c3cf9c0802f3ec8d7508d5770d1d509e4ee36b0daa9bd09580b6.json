@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT app_schema_version()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "app_schema_version",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "53eb7b1dc765c3cf9c0802f3ec8d7508d5770d1d509e4ee36b0daa9bd09580b6"
+}

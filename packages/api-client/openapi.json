@@ -2,13 +2,1420 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PortFriendLio API",
-    "description": "Share portfolios as weights, never amounts. Every route lives under /api. Decimals travel as strings (ADR-0008).",
+    "description": "Share portfolios as weights, never amounts. Every route lives under /api. Decimals travel as strings (ADR-0008).\n\n**Errors** are `{\"error\": \"<code>\"}` with a stable code (`ErrorCode`).\n\n**Sessions** live in the `__Host-pfl_session` cookie (HttpOnly, Secure, SameSite=Strict). Routes with the `session_cookie` requirement answer `401 unauthenticated` without a valid session.\n\n**CSRF**: every request other than GET or HEAD must carry an `Origin` header equal to the app's origin, or it is refused with `403 bad_origin`.\n\n**Not found vs forbidden**: a circle the caller doesn't belong to answers `404 not_found`, never `403`, so ids reveal nothing.",
     "license": {
       "name": ""
     },
     "version": "0.1.0"
   },
   "paths": {
+    "/api/auth/enroll": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Uses an enrollment link (the founder's, from `api admin create-founder`): sets an\n`enrollment` session cookie to register the account's first factors.",
+        "operationId": "enroll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Link accepted; `Set-Cookie` carries the enrollment session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInStep"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_token`: unknown, expired, revoked or used link; `invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Signs out: deletes the session on the server and the cookie in the browser.",
+        "description": "Idempotent: without a valid session it still answers 204 and clears the cookie.",
+        "operationId": "logout",
+        "responses": {
+          "204": {
+            "description": "Signed out; `Set-Cookie` deletes the session cookie"
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/magic-link": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Sends a sign-in link to the account's email, if there is one.",
+        "description": "Always answers 202, whether or not the email has an account, so the form can't be\nused to find out who is a member (ADR-0023). Rate-limited per address and per IP.",
+        "operationId": "request_magic_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagicLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. If the email has an account, a link valid 15 minutes is on its way."
+          },
+          "400": {
+            "description": "`invalid_request`: malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`: the `Origin` header is not the app's own",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/magic-link/verify": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Uses a magic link (sign-in, or the email check of a join request).",
+        "description": "Sets a short-lived session cookie for the next step: `second_factor` (`next: totp` or\n`passkey`) or `enrollment` (`next: enroll`, a newcomer from a join request).",
+        "operationId": "verify_magic_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Link accepted; `Set-Cookie` carries the next step's session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInStep"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_token`: unknown, expired or used link; `invalid_request`: malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/passkey/login/options": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Starts a passkey sign-in (discoverable credential: no email needed).",
+        "operationId": "passkey_login_options",
+        "responses": {
+          "200": {
+            "description": "Options for `navigator.credentials.get()`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebauthnChallenge"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/passkey/login/verify": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Finishes a passkey sign-in. With an active session of the same account, it is a\nstep-up instead and refreshes `authenticated_at`.",
+        "operationId": "passkey_login_verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed in; `Set-Cookie` carries the active session"
+          },
+          "400": {
+            "description": "`invalid_credential`: unknown ceremony or failed verification; `invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/passkey/register/options": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Starts registering a passkey: a new account's first factor (`enrollment` session), or\none more for a signed-in user who re-authenticated in the last 10 minutes.",
+        "operationId": "passkey_register_options",
+        "responses": {
+          "200": {
+            "description": "Options for `navigator.credentials.create()`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebauthnChallenge"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reauthentication_required`: re-authenticate first; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/auth/passkey/register/verify": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Finishes registering a passkey. During enrollment, it completes the account: the\nanswer sets an active session cookie.",
+        "operationId": "passkey_register_verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registered (during enrollment, `Set-Cookie` carries the new active session)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Passkey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_credential`; `invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reauthentication_required`; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/auth/recovery-codes": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Issues ten new recovery codes (shown once) and voids the previous ones. Needs a\nre-authentication in the last 10 minutes; right after enrollment, that is the case.",
+        "operationId": "regenerate_recovery_codes",
+        "responses": {
+          "200": {
+            "description": "The new codes; store them offline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reauthentication_required`; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/auth/recovery/verify": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Finishes a sign-in with a recovery code instead of the authenticator app. The code\nis used up.",
+        "operationId": "verify_recovery_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed in; `Set-Cookie` carries the active session"
+          },
+          "400": {
+            "description": "`invalid_code`; `invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`: no `second_factor` session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/auth/totp/confirm": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Confirms the authenticator app with a first code. During enrollment, it completes the\naccount: the answer sets an active session cookie.",
+        "operationId": "confirm_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Confirmed (during enrollment, `Set-Cookie` carries the new active session)"
+          },
+          "400": {
+            "description": "`invalid_code`; `invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reauthentication_required`; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: no authenticator app waiting for confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/auth/totp/enroll": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Starts setting up an authenticator app; replaces an unconfirmed one. The secret is\nstored sealed with the account's data key (ADR-0007).",
+        "operationId": "enroll_totp",
+        "responses": {
+          "200": {
+            "description": "The secret to scan; confirm it with a first code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reauthentication_required`; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/auth/totp/verify": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Checks an authenticator-app code: finishes a sign-in (`second_factor` session), or\nre-authenticates a signed-in user (step-up, refreshes `authenticated_at`).",
+        "operationId": "verify_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed in or re-authenticated; `Set-Cookie` carries the new active session"
+          },
+          "400": {
+            "description": "`invalid_code`: wrong or reused code; `invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`: no `second_factor` or active session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many wrong codes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles": {
+      "get": {
+        "tags": ["circles"],
+        "summary": "The caller's circles.",
+        "operationId": "list_circles",
+        "responses": {
+          "200": {
+            "description": "The caller's circles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CircleList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": ["circles"],
+        "summary": "Creates a circle; the caller becomes its first admin.",
+        "operationId": "create_circle",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CircleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Circle"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: missing or invalid name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}": {
+      "get": {
+        "tags": ["circles"],
+        "summary": "One of the caller's circles.",
+        "operationId": "get_circle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The circle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Circle"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}/invites": {
+      "get": {
+        "tags": ["circles"],
+        "summary": "The circle's live invite link, if any (admins).",
+        "operationId": "list_invites",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The live invite link, if any",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin of the circle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": ["circles"],
+        "summary": "Creates the circle's invite link (admins), valid 7 days. Regenerating: the previous\nlink is revoked in the same transaction.",
+        "operationId": "create_invite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The new link, shown this once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteCreated"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin of the circle; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}/invites/{invite_id}": {
+      "delete": {
+        "tags": ["circles"],
+        "summary": "Revokes an invite link (admins). Requests already made through it stay.",
+        "operationId": "revoke_invite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "invite_id",
+            "in": "path",
+            "description": "The invite link",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin of the circle; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle or live link, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}/join-requests": {
+      "get": {
+        "tags": ["circles"],
+        "summary": "Join requests waiting for a decision (admins).",
+        "operationId": "list_join_requests",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending, verified requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinRequestList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin of the circle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}/join-requests/{request_id}/approve": {
+      "post": {
+        "tags": ["circles"],
+        "summary": "Approves a join request (admins): the requester becomes a member and is told by email.",
+        "operationId": "approve_join_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "The join request",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin of the circle; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle or verified request, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: already decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}/join-requests/{request_id}/reject": {
+      "post": {
+        "tags": ["circles"],
+        "summary": "Rejects a join request (admins). The requester sees a neutral message.",
+        "operationId": "reject_join_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "The join request",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin of the circle; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle or verified request, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: already decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}/members": {
+      "get": {
+        "tags": ["circles"],
+        "summary": "A circle's members, for its members.",
+        "operationId": "list_members",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The members",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/circles/{id}/members/{user_id}": {
+      "delete": {
+        "tags": ["circles"],
+        "summary": "Removes a member (admins), or leaves the circle (`user_id` = the caller). A circle\nalways keeps at least one admin.",
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The circle",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The member to remove; the caller's own id to leave",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a plain member removing someone else; `bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such circle or member, or the caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_admin`: the circle would be left without an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "tags": ["health"],
@@ -31,11 +1438,11 @@
     "/api/health/ready": {
       "get": {
         "tags": ["health"],
-        "summary": "The api can serve traffic: Postgres answers.",
+        "summary": "The api can serve traffic: Postgres answers and its schema is the one this build\nexpects.",
         "operationId": "ready",
         "responses": {
           "200": {
-            "description": "Postgres is reachable",
+            "description": "Postgres is reachable and the schema is current",
             "content": {
               "application/json": {
                 "schema": {
@@ -45,7 +1452,7 @@
             }
           },
           "503": {
-            "description": "Postgres is unreachable",
+            "description": "Postgres is unreachable, or the schema doesn't match this build",
             "content": {
               "application/json": {
                 "schema": {
@@ -56,21 +1463,402 @@
           }
         }
       }
+    },
+    "/api/invites/join-requests": {
+      "post": {
+        "tags": ["invites"],
+        "summary": "Asks to join the link's circle. Sends a magic link to the email; using it verifies the\naddress and continues with sign-in (existing account) or enrollment (newcomer). The\ncircle's admins are told once the email is verified.",
+        "description": "Always answers 202 for a well-formed request, whatever the link or the email, so it\nreveals nothing (an invalid link, an existing member). Rate-limited per link, per\nemail and per IP.",
+        "operationId": "request_to_join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted: check your email"
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/invites/preview": {
+      "post": {
+        "tags": ["invites"],
+        "summary": "What an invite link points to.",
+        "operationId": "preview_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: unknown or revoked link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "tags": ["account"],
+        "summary": "Who is signed in.",
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "The signed-in user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`: no active session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/sessions": {
+      "get": {
+        "tags": ["account"],
+        "summary": "Where the user is signed in: their active sessions.",
+        "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "description": "Active sessions, most recently used first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/sessions/revoke-all": {
+      "post": {
+        "tags": ["account"],
+        "summary": "\"Log out all my other devices\": ends every session of the user but the current one.",
+        "operationId": "revoke_other_sessions",
+        "responses": {
+          "200": {
+            "description": "The other sessions are ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedSessions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
+    },
+    "/api/sessions/{id}": {
+      "delete": {
+        "tags": ["account"],
+        "summary": "Ends one of the user's sessions (another device, or this one). Ending the current\nsession also deletes its cookie.",
+        "operationId": "revoke_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The session to end",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`bad_origin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such session of this user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "Circle": {
+        "type": "object",
+        "description": "A circle, as seen by one of its members.",
+        "required": ["id", "name", "role", "member_count", "created_at"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was created."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Its id."
+          },
+          "member_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many members it has.",
+            "example": 6,
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name.",
+            "example": "Lunch club"
+          },
+          "role": {
+            "$ref": "#/components/schemas/CircleRole",
+            "description": "The caller's role in it."
+          }
+        }
+      },
+      "CircleCreate": {
+        "type": "object",
+        "description": "A new circle. Its creator becomes its first admin.",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name.",
+            "example": "Lunch club",
+            "maxLength": 80,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "CircleList": {
+        "type": "object",
+        "description": "The caller's circles.",
+        "required": ["circles"],
+        "properties": {
+          "circles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Circle"
+            },
+            "description": "Sorted by name."
+          }
+        }
+      },
+      "CircleRole": {
+        "type": "string",
+        "description": "A member's role in a circle.",
+        "enum": ["admin", "member"]
+      },
       "ErrorBody": {
         "type": "object",
-        "description": "Body of every error response: a stable, machine-readable code and nothing else, so\nerrors never echo input or internals.",
+        "description": "The body of every error response.",
         "required": ["error"],
         "properties": {
           "error": {
-            "type": "string",
-            "description": "Snake-case error code, e.g. `not_found`.",
-            "example": "not_found"
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "What went wrong, as a stable code."
           }
         }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Every error code the API returns. The web client switches on these, so a code, once\npublished, keeps its meaning.",
+        "enum": [
+          "invalid_request",
+          "invalid_token",
+          "invalid_code",
+          "invalid_credential",
+          "unauthenticated",
+          "reauthentication_required",
+          "bad_origin",
+          "forbidden",
+          "not_found",
+          "method_not_allowed",
+          "conflict",
+          "last_admin",
+          "unsupported_media_type",
+          "rate_limited",
+          "internal",
+          "not_implemented"
+        ]
       },
       "Health": {
         "type": "object",
@@ -94,6 +1882,357 @@
           }
         }
       },
+      "Invite": {
+        "type": "object",
+        "description": "A live invite link, as its circle's admins see it (the link itself is shown only once,\nwhen created: only its hash is stored).",
+        "required": ["id", "created_at", "expires_at"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was created."
+          },
+          "created_by_display_name": {
+            "type": ["string", "null"],
+            "description": "Who created it, if they still have an account."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it stops working (7 days after creation)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Its id, for `DELETE …/invites/{invite_id}`."
+          }
+        }
+      },
+      "InviteCreated": {
+        "type": "object",
+        "description": "A newly created invite link. The URL is shown this once.",
+        "required": ["id", "url", "expires_at"],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it stops working (7 days)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Its id."
+          },
+          "url": {
+            "type": "string",
+            "description": "The link to share: `https://<origin>/<locale>/invite?token=<token>`.",
+            "example": "https://localhost:8443/fr/invite?token=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      },
+      "InviteList": {
+        "type": "object",
+        "description": "A circle's live invite links: none, or one.",
+        "required": ["invites"],
+        "properties": {
+          "invites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invite"
+            },
+            "description": "At most one: creating a link revokes the previous one."
+          }
+        }
+      },
+      "InvitePreview": {
+        "type": "object",
+        "description": "What an invite link shows to someone not signed in: nothing about members or\nportfolios, and only the status once it has expired.",
+        "required": ["status"],
+        "properties": {
+          "circle_name": {
+            "type": ["string", "null"],
+            "description": "The circle's name; `null` once expired.",
+            "example": "Lunch club"
+          },
+          "inviter_display_name": {
+            "type": ["string", "null"],
+            "description": "Who issued the link; `null` once expired, or if they no longer have an account.",
+            "example": "Camille"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InviteStatus",
+            "description": "Whether it can be used."
+          }
+        }
+      },
+      "InviteStatus": {
+        "type": "string",
+        "description": "Whether an invite link can still be used.",
+        "enum": ["valid", "expired"]
+      },
+      "JoinRequest": {
+        "type": "object",
+        "description": "Someone asking to join, as the circle's admins see them.",
+        "required": ["id", "display_name", "email", "status", "created_at", "email_verified_at"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was made."
+          },
+          "decided_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When an admin decided, if one did."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "The name the requester gave.",
+            "example": "Hugo"
+          },
+          "email": {
+            "type": "string",
+            "description": "The requester's email address, verified by a magic link.",
+            "example": "hugo@example.test"
+          },
+          "email_verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the requester verified their email."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Its id."
+          },
+          "status": {
+            "$ref": "#/components/schemas/JoinRequestStatus",
+            "description": "Where it stands."
+          }
+        }
+      },
+      "JoinRequestCreate": {
+        "type": "object",
+        "description": "Asking to join a circle through its invite link.",
+        "required": ["token", "email", "display_name", "locale"],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "The name the circle's admins (and later its members) will see.",
+            "example": "Hugo",
+            "maxLength": 60,
+            "minLength": 1
+          },
+          "email": {
+            "type": "string",
+            "description": "The requester's email: a magic link is sent there to verify it.",
+            "example": "hugo@example.test",
+            "maxLength": 254,
+            "minLength": 3
+          },
+          "locale": {
+            "$ref": "#/components/schemas/Locale",
+            "description": "Language of the emails, and of the account if one is created."
+          },
+          "token": {
+            "type": "string",
+            "description": "The invite link's token.",
+            "example": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "maxLength": 43,
+            "minLength": 43
+          }
+        },
+        "additionalProperties": false
+      },
+      "JoinRequestList": {
+        "type": "object",
+        "description": "Join requests waiting for a decision. Only requests whose email is verified are\nshown: an unverified request proves nothing about who made it.",
+        "required": ["join_requests"],
+        "properties": {
+          "join_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JoinRequest"
+            },
+            "description": "Oldest first."
+          }
+        }
+      },
+      "JoinRequestStatus": {
+        "type": "string",
+        "description": "Where a join request stands.",
+        "enum": ["pending", "approved", "rejected"]
+      },
+      "Locale": {
+        "type": "string",
+        "description": "A supported locale. Stored as text (`users.locale`, `join_requests.locale`), where a\n`CHECK` constraint mirrors this list.",
+        "enum": ["fr", "en"]
+      },
+      "MagicLinkRequest": {
+        "type": "object",
+        "description": "Asks for a sign-in link by email.",
+        "required": ["email", "locale"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The account's email address.",
+            "example": "camille@example.test",
+            "maxLength": 254,
+            "minLength": 3
+          },
+          "locale": {
+            "$ref": "#/components/schemas/Locale",
+            "description": "Language of the email."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Me": {
+        "type": "object",
+        "description": "The signed-in user.",
+        "required": ["id", "email", "display_name", "locale", "authenticated_at"],
+        "properties": {
+          "authenticated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Their last full second factor (sign-in or step-up). Sensitive actions need it to be\nless than 10 minutes old."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "The name their circles see.",
+            "example": "Camille"
+          },
+          "email": {
+            "type": "string",
+            "description": "Their email address.",
+            "example": "camille@example.test"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Their id."
+          },
+          "locale": {
+            "$ref": "#/components/schemas/Locale",
+            "description": "Their language."
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "description": "A member of a circle, as the other members see them.",
+        "required": ["user_id", "display_name", "role", "joined_at"],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Their display name.",
+            "example": "Hugo"
+          },
+          "joined_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they joined."
+          },
+          "role": {
+            "$ref": "#/components/schemas/CircleRole",
+            "description": "Their role."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Their account id."
+          }
+        }
+      },
+      "MemberList": {
+        "type": "object",
+        "description": "A circle's members.",
+        "required": ["members"],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "description": "Admins first, then by name."
+          }
+        }
+      },
+      "NextStep": {
+        "type": "string",
+        "description": "What the browser must do next to finish signing in.",
+        "enum": ["totp", "passkey", "enroll"]
+      },
+      "Passkey": {
+        "type": "object",
+        "description": "A registered passkey.",
+        "required": ["id", "name", "created_at"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was registered."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Its id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The user's label."
+          }
+        }
+      },
+      "PasskeyLogin": {
+        "type": "object",
+        "description": "The browser's answer to a passkey sign-in ceremony.",
+        "required": ["challenge_id", "credential"],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "From [`WebauthnChallenge`]."
+          },
+          "credential": {
+            "type": "object",
+            "description": "The `PublicKeyCredential`, in the WebAuthn JSON format.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyRegistration": {
+        "type": "object",
+        "description": "The browser's answer to a passkey registration ceremony.",
+        "required": ["challenge_id", "name", "credential"],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "From [`WebauthnChallenge`]."
+          },
+          "credential": {
+            "type": "object",
+            "description": "The `PublicKeyCredential`, in the WebAuthn JSON format.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "The user's label for the passkey.",
+            "example": "iPhone",
+            "maxLength": 60,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "Readiness": {
         "type": "object",
         "description": "Readiness payload.",
@@ -104,12 +2243,199 @@
             "description": "`ok` or `unreachable`.",
             "example": "ok"
           },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaState",
+            "description": "Whether the schema matches this build. Ready only when `current`."
+          },
           "status": {
             "type": "string",
             "description": "`ready` when the api can serve traffic, `unavailable` otherwise.",
             "example": "ready"
           }
         }
+      },
+      "RecoveryCode": {
+        "type": "object",
+        "description": "One of the account's single-use recovery codes.",
+        "required": ["code"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code, with or without its dashes.",
+            "example": "7KQ2-M9XD-4TPA",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecoveryCodes": {
+        "type": "object",
+        "description": "A fresh set of recovery codes, shown this once. The previous set stops working.",
+        "required": ["codes"],
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ten single-use codes.",
+            "maxItems": 10,
+            "minItems": 10
+          }
+        }
+      },
+      "RevokedSessions": {
+        "type": "object",
+        "description": "How many sessions were ended.",
+        "required": ["revoked"],
+        "properties": {
+          "revoked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions deleted, the current one excluded.",
+            "example": 2,
+            "minimum": 0
+          }
+        }
+      },
+      "SchemaState": {
+        "type": "string",
+        "description": "Whether the database schema matches the migrations compiled into this binary.",
+        "enum": ["current", "behind", "ahead", "unknown"]
+      },
+      "SessionList": {
+        "type": "object",
+        "description": "The signed-in user's active sessions, most recently used first.",
+        "required": ["sessions"],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionSummary"
+            },
+            "description": "The sessions."
+          }
+        }
+      },
+      "SessionSummary": {
+        "type": "object",
+        "description": "One signed-in browser or device.",
+        "required": ["id", "created_at", "last_seen_at", "expires_at", "current"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it signed in."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "True for the session making this request."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ends at the latest (30 days after sign-in; 7 days without use end it sooner)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Its id, for `DELETE /api/sessions/{id}`."
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was last used (refreshed at most once a minute)."
+          },
+          "user_agent": {
+            "type": ["string", "null"],
+            "description": "The browser's `User-Agent` when it signed in, to recognise the device."
+          }
+        }
+      },
+      "SignInStep": {
+        "type": "object",
+        "description": "The outcome of a first step; the session cookie set with it allows the next one.",
+        "required": ["next"],
+        "properties": {
+          "next": {
+            "$ref": "#/components/schemas/NextStep",
+            "description": "The next step."
+          }
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "description": "A one-time token from a link (magic link, enrollment link): the 43-character\n`token` parameter of its URL.",
+        "required": ["token"],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The token, as found in the link.",
+            "example": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "maxLength": 43,
+            "minLength": 43
+          }
+        },
+        "additionalProperties": false
+      },
+      "TotpCode": {
+        "type": "object",
+        "description": "A 6-digit code from an authenticator app.",
+        "required": ["code"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code.",
+            "example": "492039",
+            "pattern": "^[0-9]{6}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TotpEnrollment": {
+        "type": "object",
+        "description": "A new authenticator-app secret, to be confirmed with a first code.",
+        "required": ["secret", "otpauth_uri"],
+        "properties": {
+          "otpauth_uri": {
+            "type": "string",
+            "description": "The `otpauth://totp/…` URI, for the QR code."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The shared secret in base32, for typing it in by hand.",
+            "example": "JBSWY3DPEHPK3PXP"
+          }
+        }
+      },
+      "WebauthnChallenge": {
+        "type": "object",
+        "description": "The first half of a WebAuthn ceremony.",
+        "required": ["challenge_id", "options"],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifies the ceremony; send it back with the browser's answer."
+          },
+          "options": {
+            "type": "object",
+            "description": "The options for `navigator.credentials.get()` (sign-in) or `.create()`\n(registration), in the WebAuthn JSON format.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session_cookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-pfl_session",
+        "description": "The opaque session token set by the sign-in routes. HttpOnly: the web app never reads it."
       }
     }
   },
@@ -117,6 +2443,22 @@
     {
       "name": "health",
       "description": "Liveness and readiness probes"
+    },
+    {
+      "name": "auth",
+      "description": "Sign-in, enrollment and second factors (passwordless, two factors)"
+    },
+    {
+      "name": "account",
+      "description": "The signed-in user and their sessions"
+    },
+    {
+      "name": "invites",
+      "description": "Invite links, before sign-in"
+    },
+    {
+      "name": "circles",
+      "description": "Circles, members, invite links and join requests"
     }
   ]
 }

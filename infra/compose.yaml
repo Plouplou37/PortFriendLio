@@ -5,6 +5,14 @@
 # The reference for ports, health endpoints, networks, environment and secrets is
 # docs/SERVICE_CONTRACTS.md. Operating it day to day: docs/RUNBOOK.md.
 #
+# Start order: postgres → migrate (one-shot: applies the migrations, exits 0)
+# → api → web, worker → caddy; egress → importer.
+#
+# Database roles (ADR-0025): migrate connects as pfl_migrator, the owner of the
+# schema; api and worker as pfl_api and pfl_worker, which own nothing and are
+# bound by row-level security. The bootstrap superuser never leaves the
+# postgres container.
+#
 # Security posture, applied to every container (see x-hardened below):
 #   read-only root filesystem, only /tmp writable (tmpfs, noexec)
 #   every Linux capability dropped, none added back
@@ -36,7 +44,7 @@ x-healthcheck-timing: &healthcheck-timing
   start_period: 30s
   start_interval: 2s
 
-# Shared by the Rust services (api, worker, importer).
+# Shared by the Rust services (api, migrate, worker, importer).
 # OTEL_EXPORTER_OTLP_ENDPOINT has no value on purpose: Compose passes it through
 # from the shell or .env when it is set (observability profile, `just up-obs`),
 # and leaves it unset otherwise, which disables export.
@@ -124,6 +132,38 @@ services:
       resources:
         limits: { cpus: "1.0", memory: 512M, pids: 256 }
 
+  # One-shot job: `api migrate` applies the pending migrations as pfl_migrator,
+  # then exits 0. api and worker start only once it has completed successfully,
+  # so neither needs, nor holds, a role that can change the schema.
+  migrate:
+    <<: *app
+    image: portfriendlio/api:${PFL_IMAGE_TAG:-local}
+    build:
+      context: ../services
+      dockerfile: Dockerfile
+      args:
+        BIN: api
+    command: ["migrate"]
+    # A job, not a server: the anchor's `unless-stopped` would run it again
+    # every time it exits.
+    restart: "no"
+    environment:
+      <<: *rust-env
+      OTEL_SERVICE_NAME: migrate
+      DATABASE_URL_FILE: /run/secrets/migrator_database_url
+    # Only its own URL: no master key, no internal token.
+    secrets: [migrator_database_url]
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # The image's HEALTHCHECK probes the api server, which this job doesn't run.
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits: { cpus: "0.50", memory: 256M, pids: 64 }
+
   api:
     <<: *app
     image: portfriendlio/api:${PFL_IMAGE_TAG:-local}
@@ -136,17 +176,19 @@ services:
       <<: *rust-env
       OTEL_SERVICE_NAME: api
       BIND_ADDR: 0.0.0.0:8080
-      DATABASE_URL_FILE: /run/secrets/database_url
+      DATABASE_URL_FILE: /run/secrets/api_database_url
       APP_MASTER_KEY_FILE: /run/secrets/master_key
       INTERNAL_TOKEN_FILE: /run/secrets/internal_token
       IMPORTER_URL: http://importer:8090
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://localhost:8443}
-    secrets: [database_url, master_key, internal_token]
+    secrets: [api_database_url, master_key, internal_token]
     # edge: requests from caddy and web. data: postgres. sandbox: importer.
     networks: [edge, data, sandbox]
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       <<: *healthcheck-timing
       test: ["CMD", "/app/api", "healthcheck"]
@@ -168,17 +210,16 @@ services:
       <<: *rust-env
       OTEL_SERVICE_NAME: worker
       BIND_ADDR: 0.0.0.0:8081
-      DATABASE_URL_FILE: /run/secrets/database_url
+      DATABASE_URL_FILE: /run/secrets/worker_database_url
       APP_MASTER_KEY_FILE: /run/secrets/master_key
-    secrets: [database_url, master_key]
+    secrets: [worker_database_url, master_key]
     # data: postgres. outbound: market data, email and push providers.
     networks: [data, outbound]
     depends_on:
       postgres:
         condition: service_healthy
-      # The api applies database migrations at startup; the worker starts after.
-      api:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       <<: *healthcheck-timing
       test: ["CMD", "/app/worker", "healthcheck"]
@@ -249,12 +290,21 @@ services:
     user: "999:999"
     environment:
       POSTGRES_DB: portfriendlio
+      # The bootstrap superuser: used inside this container only (init,
+      # healthcheck, `just psql`). No service gets its password.
       POSTGRES_USER: portfriendlio
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
-    secrets: [db_password]
+      # Read by initdb/10-app-roles.sh, which creates the application roles.
+      PFL_MIGRATOR_PASSWORD_FILE: /run/secrets/migrator_db_password
+      PFL_API_PASSWORD_FILE: /run/secrets/api_db_password
+      PFL_WORKER_PASSWORD_FILE: /run/secrets/worker_db_password
+    secrets: [db_password, migrator_db_password, api_db_password, worker_db_password]
     volumes:
       # Postgres 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
       - pgdata:/var/lib/postgresql
+      # Run only when the volume above is first initialised, never on an
+      # existing database (docs/RUNBOOK.md).
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
     tmpfs:
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
       # Unix socket and lock file.
@@ -331,8 +381,18 @@ secrets:
     file: ./secrets/internal_token.txt
   db_password:
     file: ./secrets/db_password.txt
-  database_url:
-    file: ./secrets/database_url.txt
+  migrator_db_password:
+    file: ./secrets/migrator_db_password.txt
+  api_db_password:
+    file: ./secrets/api_db_password.txt
+  worker_db_password:
+    file: ./secrets/worker_db_password.txt
+  migrator_database_url:
+    file: ./secrets/migrator_database_url.txt
+  api_database_url:
+    file: ./secrets/api_database_url.txt
+  worker_database_url:
+    file: ./secrets/worker_database_url.txt
   anthropic_api_key:
     file: ./secrets/anthropic_api_key.txt
 

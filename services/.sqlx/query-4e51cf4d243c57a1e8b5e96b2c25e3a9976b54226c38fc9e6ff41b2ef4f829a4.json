@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO outbox (topic, idempotency_key, payload, trace_context)\n        VALUES ($1, $2, $3, $4)\n        ON CONFLICT (idempotency_key) DO NOTHING\n        RETURNING id\n        ",
+  "query": "\n        INSERT INTO outbox (topic, idempotency_key, payload, trace_context, scrub_keys)\n        VALUES ($1, $2, $3, $4, $5)\n        ON CONFLICT (idempotency_key) DO NOTHING\n        RETURNING id\n        ",
   "describe": {
     "columns": [
       {
@@ -20,12 +20,13 @@
         "Text",
         "Text",
         "Jsonb",
-        "Jsonb"
+        "Jsonb",
+        "TextArray"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "f64ec8f838314c726e94076ea6a5feec7ab120b115fb3609f32184be2cfbbb19"
+  "hash": "4e51cf4d243c57a1e8b5e96b2c25e3a9976b54226c38fc9e6ff41b2ef4f829a4"
 }
