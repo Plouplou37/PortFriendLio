@@ -48,25 +48,23 @@ pub(crate) async fn live() -> Json<Health> {
 )]
 pub(crate) async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Readiness>) {
     match tokio::time::timeout(READINESS_TIMEOUT, pfl_db::ping(&state.db)).await {
-        Ok(Ok(())) => (
-            StatusCode::OK,
-            Json(Readiness {
-                status: "ready",
-                database: "ok",
-            }),
-        ),
-        outcome => {
-            match outcome {
-                Ok(Err(error)) => tracing::warn!(%error, "readiness: database unreachable"),
-                _ => tracing::warn!("readiness: database did not answer in time"),
-            }
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
+        Ok(Ok(())) => {
+            return (
+                StatusCode::OK,
                 Json(Readiness {
-                    status: "unavailable",
-                    database: "unreachable",
+                    status: "ready",
+                    database: "ok",
                 }),
-            )
+            );
         }
+        Ok(Err(error)) => tracing::warn!(%error, "readiness: database unreachable"),
+        Err(_) => tracing::warn!("readiness: database did not answer in time"),
     }
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(Readiness {
+            status: "unavailable",
+            database: "unreachable",
+        }),
+    )
 }

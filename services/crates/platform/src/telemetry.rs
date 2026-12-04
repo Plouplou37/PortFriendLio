@@ -181,7 +181,10 @@ pub fn current_trace_context() -> HashMap<String, String> {
 
 /// Makes `span` a child of the trace described by `carrier` (as produced by
 /// [`current_trace_context`]). An empty or invalid carrier leaves the span a root.
-pub fn continue_trace(span: &tracing::Span, carrier: &HashMap<String, String>) {
+pub fn continue_trace<S: std::hash::BuildHasher>(
+    span: &tracing::Span,
+    carrier: &HashMap<String, String, S>,
+) {
     if carrier.is_empty() {
         return;
     }
@@ -213,11 +216,46 @@ mod tests {
         ]);
         let config = TelemetryConfig::from_env(&env, "worker", "0.1.0").unwrap();
         assert_eq!(config.format, LogFormat::Pretty);
-        assert_eq!(config.otlp_endpoint.as_deref(), Some("http://collector:4318"));
+        assert_eq!(
+            config.otlp_endpoint.as_deref(),
+            Some("http://collector:4318")
+        );
 
         let bad_format = HashMap::from([("LOG_FORMAT", "xml")]);
         assert!(TelemetryConfig::from_env(&bad_format, "api", "0.1.0").is_err());
         let bad_filter = HashMap::from([("RUST_LOG", "[[[")]);
         assert!(TelemetryConfig::from_env(&bad_filter, "api", "0.1.0").is_err());
+    }
+
+    #[test]
+    fn a_job_span_joins_the_trace_of_the_request_that_enqueued_it() {
+        use opentelemetry::trace::TraceContextExt as _;
+
+        opentelemetry::global::set_text_map_propagator(TraceContextPropagator::new());
+        let provider = SdkTracerProvider::builder().build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")));
+        tracing::subscriber::with_default(subscriber, || {
+            let request = tracing::info_span!("request");
+            let carrier = request.in_scope(current_trace_context);
+            assert!(carrier.contains_key("traceparent"), "{carrier:?}");
+
+            let job = tracing::info_span!("job");
+            continue_trace(&job, &carrier);
+            let trace_id = |span: &tracing::Span| span.context().span().span_context().trace_id();
+            assert_eq!(trace_id(&job), trace_id(&request));
+
+            let unrelated = tracing::info_span!("unrelated");
+            continue_trace(&unrelated, &HashMap::new());
+            assert_ne!(trace_id(&unrelated), trace_id(&request));
+        });
+    }
+
+    #[test]
+    fn without_an_opentelemetry_layer_there_is_nothing_to_propagate() {
+        let span = tracing::info_span!("request");
+        assert!(span.in_scope(current_trace_context).is_empty());
+        let garbage = HashMap::from([("traceparent".to_owned(), "not a trace".to_owned())]);
+        continue_trace(&span, &garbage);
     }
 }

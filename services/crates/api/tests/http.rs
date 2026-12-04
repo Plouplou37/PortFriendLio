@@ -76,7 +76,10 @@ async fn migrations_apply_on_an_empty_database_and_are_idempotent(pool: PgPool) 
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(applied, i64::try_from(pfl_db::MIGRATOR.iter().count()).unwrap());
+    assert_eq!(
+        applied,
+        i64::try_from(pfl_db::MIGRATOR.iter().count()).unwrap()
+    );
 }
 
 #[tokio::test]
@@ -88,7 +91,10 @@ async fn openapi_document_is_served_and_lists_the_probes() {
     assert_eq!(document["info"]["title"], "PortFriendLio API");
     assert_eq!(document["info"]["version"], env!("CARGO_PKG_VERSION"));
     for path in ["/api/health", "/api/health/ready"] {
-        assert!(document["paths"][path]["get"].is_object(), "{path} is missing");
+        assert!(
+            document["paths"][path]["get"].is_object(),
+            "{path} is missing"
+        );
     }
 }
 
@@ -105,8 +111,26 @@ async fn unknown_routes_are_json_404s() {
     for uri in ["/api/nope", "/", "/healthz", "/api"] {
         let response = get(unreachable_db(), uri).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
-        assert_eq!(json(response).await, serde_json::json!({ "error": "not_found" }));
+        assert_eq!(
+            json(response).await,
+            serde_json::json!({ "error": "not_found" })
+        );
     }
+}
+
+#[tokio::test]
+async fn wrong_methods_are_json_405s() {
+    let response = router(AppState {
+        db: unreachable_db(),
+    })
+    .oneshot(Request::delete("/api/health").body(Body::empty()).unwrap())
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        json(response).await,
+        serde_json::json!({ "error": "method_not_allowed" })
+    );
 }
 
 #[tokio::test]
@@ -121,14 +145,16 @@ async fn responses_are_never_cached_and_carry_a_request_id() {
 #[tokio::test]
 async fn oversized_bodies_are_rejected() {
     let body = vec![b'x'; pfl_api::LIMITS.body_limit_bytes + 1];
-    let response = router(AppState { db: unreachable_db() })
-        .oneshot(
-            Request::post("/api/health")
-                .header("content-length", body.len())
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    let response = router(AppState {
+        db: unreachable_db(),
+    })
+    .oneshot(
+        Request::post("/api/health")
+            .header("content-length", body.len())
+            .body(Body::from(body))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }

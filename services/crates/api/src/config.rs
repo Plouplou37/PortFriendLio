@@ -2,7 +2,7 @@
 //! serves a single request.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 use http::Uri;
@@ -50,13 +50,17 @@ impl ApiConfig {
     }
 }
 
-fn load_master_key(path: &PathBuf) -> Result<MasterKey, ConfigError> {
+fn load_master_key(path: &Path) -> Result<MasterKey, ConfigError> {
     MasterKey::from_file(KeyVersion::INITIAL, path)
         .map_err(|error| ConfigError::invalid("APP_MASTER_KEY_FILE", error))
 }
 
 fn importer_url(env: &impl EnvSource) -> Result<Uri, ConfigError> {
-    let uri: Uri = config::parse_or(env, "IMPORTER_URL", Uri::from_static("http://importer:8090"))?;
+    let uri: Uri = config::parse_or(
+        env,
+        "IMPORTER_URL",
+        Uri::from_static("http://importer:8090"),
+    )?;
     match (uri.scheme_str(), uri.authority()) {
         (Some("http" | "https"), Some(_)) => Ok(uri),
         _ => Err(ConfigError::invalid(
@@ -128,7 +132,10 @@ mod tests {
 
         let mut env = base_env(&key);
         env.remove("APP_MASTER_KEY_FILE");
-        assert!(matches!(ApiConfig::from_env(&env), Err(ConfigError::Missing(_))));
+        assert!(matches!(
+            ApiConfig::from_env(&env),
+            Err(ConfigError::Missing(_))
+        ));
     }
 
     #[test]
@@ -151,7 +158,10 @@ mod tests {
         ] {
             let mut env = base_env(&key);
             env.insert(name, value.to_owned());
-            assert!(ApiConfig::from_env(&env).is_err(), "{name}={value} was accepted");
+            assert!(
+                ApiConfig::from_env(&env).is_err(),
+                "{name}={value} was accepted"
+            );
         }
     }
 

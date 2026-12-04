@@ -43,7 +43,10 @@ fn print_openapi() -> ExitCode {
     match written {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(std::io::stderr(), "could not write the OpenAPI document: {error}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "could not write the OpenAPI document: {error}"
+            );
             ExitCode::FAILURE
         }
     }

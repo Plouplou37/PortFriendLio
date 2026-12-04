@@ -34,10 +34,14 @@ where
         Ok(guard) => guard,
         Err(reason) => {
             // No subscriber yet: stderr is the only place this can go.
-            let _ = writeln!(std::io::stderr(), "{service}: telemetry setup failed: {reason}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "{service}: telemetry setup failed: {reason}"
+            );
             return ExitCode::FAILURE;
         }
     };
+    install_panic_hook();
     tracing::info!(service, version, "starting");
 
     let outcome = tokio::runtime::Runtime::new()
@@ -61,6 +65,19 @@ where
     code
 }
 
+/// Routes panics through `tracing`, so they reach the JSON logs like everything else.
+///
+/// Only the location is logged: a panic message can quote request data or amounts
+/// (ADR-0018). The HTTP layer turns a handler panic into a `500` separately.
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+        tracing::error!(%location, "panic");
+    }));
+}
+
 /// Implements the `healthcheck` subcommand: probes `path` on the port from `BIND_ADDR`.
 pub fn run_healthcheck(default_port: u16, path: &str) -> ExitCode {
     match bind_addr(&ProcessEnv, default_port) {
@@ -74,7 +91,11 @@ pub fn run_healthcheck(default_port: u16, path: &str) -> ExitCode {
 
 /// Reads `BIND_ADDR`, falling back to the service's default port on all interfaces.
 pub fn bind_addr(env: &impl EnvSource, default_port: u16) -> Result<SocketAddr, ConfigError> {
-    config::parse_or(env, "BIND_ADDR", SocketAddr::from(([0, 0, 0, 0], default_port)))
+    config::parse_or(
+        env,
+        "BIND_ADDR",
+        SocketAddr::from(([0, 0, 0, 0], default_port)),
+    )
 }
 
 /// Resolves when the process is asked to stop (SIGTERM from Docker, or Ctrl-C).

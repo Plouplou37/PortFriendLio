@@ -1,9 +1,10 @@
 //! 12-factor configuration: everything comes from environment variables.
 //!
 //! Secrets follow the `_FILE` convention used by Docker secrets: when `X_FILE` is set,
-//! the value of `X` is read from that file (trailing newline removed). Setting both `X`
-//! and `X_FILE` is refused as ambiguous. Secrets are returned as [`SecretString`], which
-//! is wiped on drop and prints as `[REDACTED]`.
+//! the value of `X` is read from that file, trailing whitespace and newlines removed. An
+//! empty file counts as unset, which is how an optional feature is switched off. Setting
+//! both `X` and `X_FILE` is refused as ambiguous. Secrets are returned as
+//! [`SecretString`], which is wiped on drop and prints as `[REDACTED]`.
 //!
 //! Every function reads through an [`EnvSource`], so tests pass a map instead of
 //! mutating the process environment (which is `unsafe` in Rust 2024).
@@ -97,7 +98,8 @@ where
     T::Err: Display,
 {
     optional(env, name).map_or(Ok(default), |raw| {
-        raw.parse().map_err(|error| ConfigError::invalid(name, error))
+        raw.parse()
+            .map_err(|error| ConfigError::invalid(name, error))
     })
 }
 
@@ -106,33 +108,35 @@ pub fn path(env: &impl EnvSource, name: &str) -> Option<PathBuf> {
     optional(env, name).map(PathBuf::from)
 }
 
-/// A secret read with the `_FILE` convention, or `None` when neither variable is set.
+/// A secret read with the `_FILE` convention.
+///
+/// `None` when neither variable is set, or when `X_FILE` names an empty file: that is how
+/// an optional feature is switched off (e.g. an empty `ANTHROPIC_API_KEY_FILE`).
 pub fn secret(env: &impl EnvSource, name: &str) -> Result<Option<SecretString>, ConfigError> {
     let file_var = format!("{name}_FILE");
     match (optional(env, name), path(env, &file_var)) {
         (Some(_), Some(_)) => Err(ConfigError::Ambiguous(name.to_owned())),
         (Some(value), None) => Ok(Some(SecretString::from(value))),
-        (None, Some(file)) => read_secret_file(name, &file).map(Some),
+        (None, Some(file)) => read_secret_file(name, &file),
         (None, None) => Ok(None),
     }
 }
 
-/// A secret read with the `_FILE` convention, which must be set.
+/// A secret read with the `_FILE` convention, which must be set and non-empty.
 pub fn required_secret(env: &impl EnvSource, name: &str) -> Result<SecretString, ConfigError> {
-    secret(env, name)?.ok_or_else(|| ConfigError::Missing(format!("{name} (or {name}_FILE)")))
+    secret(env, name)?
+        .ok_or_else(|| ConfigError::Missing(format!("{name} (or a non-empty {name}_FILE)")))
 }
 
-fn read_secret_file(name: &str, file: &Path) -> Result<SecretString, ConfigError> {
+fn read_secret_file(name: &str, file: &Path) -> Result<Option<SecretString>, ConfigError> {
     let mut contents = std::fs::read_to_string(file).map_err(|source| ConfigError::SecretFile {
         name: name.to_owned(),
         source,
     })?;
-    let trimmed_len = contents.trim_end_matches(['\r', '\n']).len();
+    // Editors and `echo` add a final newline; Windows editors add `\r\n`.
+    let trimmed_len = contents.trim_end().len();
     contents.truncate(trimmed_len);
-    if contents.is_empty() {
-        return Err(ConfigError::invalid(name, "the secret file is empty"));
-    }
-    Ok(SecretString::from(contents))
+    Ok((!contents.is_empty()).then(|| SecretString::from(contents)))
 }
 
 /// Shortest accepted `INTERNAL_TOKEN`, the bearer secret between `api` and `importer`.
@@ -216,17 +220,34 @@ mod tests {
     }
 
     #[test]
-    fn secret_keeps_inner_and_leading_whitespace() {
-        let file = secret_file(" a b \n");
+    fn secret_file_keeps_inner_and_leading_whitespace_but_trims_the_end() {
+        let file = secret_file(" a b \t \r\n\n");
         let env = env(&[("TOKEN_FILE", file.path().to_str().unwrap())]);
-        assert_eq!(required_secret(&env, "TOKEN").unwrap().expose_secret(), " a b ");
+        assert_eq!(
+            required_secret(&env, "TOKEN").unwrap().expose_secret(),
+            " a b"
+        );
+    }
+
+    #[test]
+    fn an_empty_secret_file_switches_an_optional_feature_off() {
+        for contents in ["", "\n", " \r\n"] {
+            let file = secret_file(contents);
+            let env = env(&[("ANTHROPIC_API_KEY_FILE", file.path().to_str().unwrap())]);
+            assert!(secret(&env, "ANTHROPIC_API_KEY").unwrap().is_none());
+            let error = required_secret(&env, "ANTHROPIC_API_KEY").unwrap_err();
+            assert!(matches!(error, ConfigError::Missing(_)));
+            assert!(error.to_string().contains("ANTHROPIC_API_KEY_FILE"));
+        }
     }
 
     #[test]
     fn secret_may_come_from_the_plain_variable() {
         let env = env(&[("DATABASE_URL", "postgres://example")]);
         assert_eq!(
-            required_secret(&env, "DATABASE_URL").unwrap().expose_secret(),
+            required_secret(&env, "DATABASE_URL")
+                .unwrap()
+                .expose_secret(),
             "postgres://example"
         );
     }
@@ -246,13 +267,6 @@ mod tests {
 
     #[test]
     fn secret_file_errors_are_reported_without_the_value() {
-        let empty = secret_file("\n");
-        let env_empty = env(&[("TOKEN_FILE", empty.path().to_str().unwrap())]);
-        assert!(matches!(
-            secret(&env_empty, "TOKEN"),
-            Err(ConfigError::Invalid { .. })
-        ));
-
         let env_missing = env(&[("TOKEN_FILE", "/definitely/not/here")]);
         assert!(matches!(
             secret(&env_missing, "TOKEN"),

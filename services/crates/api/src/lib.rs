@@ -17,7 +17,7 @@ use axum::routing::get;
 use http::HeaderValue;
 use http::header::{CACHE_CONTROL, X_CONTENT_TYPE_OPTIONS};
 use pfl_db::PoolSettings;
-use pfl_platform::http::{HttpLimits, not_found, with_common_layers};
+use pfl_platform::http::{HttpLimits, method_not_allowed, not_found, with_common_layers};
 use sqlx::PgPool;
 use tower_http::set_header::SetResponseHeaderLayer;
 
@@ -47,7 +47,8 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::live))
         .route("/health/ready", get(health::ready))
-        .route("/openapi.json", get(openapi::serve));
+        .route("/openapi.json", get(openapi::serve))
+        .method_not_allowed_fallback(method_not_allowed);
 
     let app = Router::new()
         .nest("/api", api)
@@ -66,7 +67,10 @@ pub fn router(state: AppState) -> Router {
 }
 
 /// Connects to Postgres, applies pending migrations, then serves until `shutdown` resolves.
-pub async fn serve(config: ApiConfig, shutdown: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+pub async fn serve(
+    config: ApiConfig,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
     let settings = PoolSettings::new("pfl-api");
     let db = pfl_db::connect(&config.database_url, &settings, Duration::from_secs(30))
         .await
@@ -77,7 +81,11 @@ pub async fn serve(config: ApiConfig, shutdown: impl Future<Output = ()> + Send 
         .await
         .context("applying database migrations")?;
     tracing::info!(
-        latest = pfl_db::MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default(),
+        latest = pfl_db::MIGRATOR
+            .iter()
+            .map(|m| m.version)
+            .max()
+            .unwrap_or_default(),
         "database schema is up to date"
     );
 

@@ -64,8 +64,15 @@ pub fn error_response(status: StatusCode, code: &'static str) -> Response {
 }
 
 /// Fallback handler for unknown routes.
+#[allow(clippy::unused_async, reason = "axum handlers are async functions")]
 pub async fn not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found")
+}
+
+/// Fallback handler for a known route called with the wrong method.
+#[allow(clippy::unused_async, reason = "axum handlers are async functions")]
+pub async fn method_not_allowed() -> Response {
+    error_response(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
 }
 
 /// Per-service HTTP limits.
@@ -137,10 +144,6 @@ fn request_span<B>(request: &Request<B>) -> Span {
     )
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "signature required by tower-http's ResponseForPanic"
-)]
 fn panic_response(_panic: Box<dyn Any + Send + 'static>) -> Response {
     // The panic payload may contain data from the request: log that it happened, not what it said.
     tracing::error!("request handler panicked");
@@ -159,7 +162,10 @@ mod tests {
     fn app() -> Router {
         let router = Router::new()
             .route("/ok", get(|| async { "fine" }))
-            .route("/echo", post(|body: String| async move { body.len().to_string() }))
+            .route(
+                "/echo",
+                post(|body: String| async move { body.len().to_string() }),
+            )
             .route(
                 "/slow",
                 get(|| async {
@@ -167,15 +173,8 @@ mod tests {
                     "late"
                 }),
             )
-            .route(
-                "/panic",
-                get(|| async {
-                    if true {
-                        panic!("handler bug");
-                    }
-                    "unreachable"
-                }),
-            )
+            .route("/panic", get(panicking_handler))
+            .method_not_allowed_fallback(method_not_allowed)
             .fallback(not_found);
         with_common_layers(
             router,
@@ -184,6 +183,10 @@ mod tests {
                 body_limit_bytes: 16,
             },
         )
+    }
+
+    async fn panicking_handler() -> &'static str {
+        panic!("handler bug")
     }
 
     async fn body_json(response: Response) -> serde_json::Value {
@@ -223,6 +226,16 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(body_json(response).await["error"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn wrong_method_is_a_json_405() {
+        let response = app()
+            .oneshot(Request::post("/ok").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(body_json(response).await["error"], "method_not_allowed");
     }
 
     #[tokio::test]
