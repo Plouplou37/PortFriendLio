@@ -55,6 +55,7 @@ deny = [
     { crate = "pfl-db", wrappers = [
         "pfl-api",
         "pfl-worker",
+        "pfl-db", # dev-dependency on itself: its tests turn on the `testing` feature
     ], reason = "the importer has no database access (ADR-0012)" },
     { crate = "pfl-crypto", wrappers = [
         "pfl-api",

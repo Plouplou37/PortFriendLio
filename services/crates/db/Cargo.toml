@@ -1,22 +1,32 @@
 [package]
 name = "pfl-db"
-description = "Postgres access shared by api and worker: connection pool, embedded migrations, transactional outbox producer."
+description = "Postgres access shared by api and worker: connection pool, embedded migrations, row-level security plumbing, transactional outbox producer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# Derives OpenAPI schemas for the shared types (only the api serves an OpenAPI document).
+openapi = ["dep:utoipa"]
+# Test support: a migrated database with the three roles (`pfl_db::testing`).
+testing = []
+
 [dependencies]
 secrecy.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+utoipa = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+# The crate's own integration tests use its `testing` feature.
+pfl-db = { path = ".", features = ["testing"] }
 pfl-crypto.workspace = true
 
 [lints]

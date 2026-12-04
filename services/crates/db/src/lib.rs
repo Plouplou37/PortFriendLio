@@ -1,10 +1,15 @@
 //! Postgres access shared by `api` and `worker` ([ADR-0005]).
 //!
-//! * [`MIGRATOR`]: the schema migrations embedded in the binaries. `api` applies them at
-//!   startup; Postgres advisory locks make concurrent runs safe.
+//! * [`MIGRATOR`]: the schema migrations embedded in the binaries. Only the one-shot
+//!   `api migrate` job applies them, as `pfl_migrator`; Postgres advisory locks make
+//!   concurrent runs safe. The services check [`schema_version`] against
+//!   [`latest_migration`] instead.
 //! * [`connect`]: a connection pool with timeouts on every statement, so a slow query or
 //!   a forgotten transaction cannot pin a connection forever.
-//! * [`outbox`]: the producer side of the transactional outbox ([ADR-0011]).
+//! * [`rls`]: run queries on behalf of one user, under row-level security ([ADR-0025]).
+//! * [`outbox`]: the producer side of the transactional outbox ([ADR-0011]), including
+//!   the email job contract ([`outbox::email`]).
+//! * `testing` (feature `testing`): a migrated test database with the three roles.
 //!
 //! The `importer` must never depend on this crate: it parses untrusted files and has no
 //! route to the database ([ADR-0012]). `deny.toml` enforces that.
@@ -12,8 +17,16 @@
 //! [ADR-0005]: https://github.com/Plouplou37/PortFriendLio/blob/main/docs/adr/0005-postgresql.md
 //! [ADR-0011]: https://github.com/Plouplou37/PortFriendLio/blob/main/docs/adr/0011-transactional-outbox-postgres-queue.md
 //! [ADR-0012]: https://github.com/Plouplou37/PortFriendLio/blob/main/docs/adr/0012-network-segmentation-single-entry.md
+//! [ADR-0025]: https://github.com/Plouplou37/PortFriendLio/blob/main/docs/adr/0025-row-level-security-three-db-roles.md
 
+mod locale;
 pub mod outbox;
+pub mod rls;
+#[cfg(feature = "testing")]
+pub mod testing;
+
+pub use locale::{Locale, UnsupportedLocale};
+pub use rls::UserId;
 
 use std::str::FromStr;
 use std::time::Duration;
@@ -27,6 +40,19 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations"
 
 /// SQLSTATE raised when something tries to update, delete or truncate the ledger.
 pub const APPEND_ONLY_VIOLATION: &str = "PF001";
+
+/// The version of the newest migration compiled into this binary.
+pub fn latest_migration() -> i64 {
+    MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default()
+}
+
+/// The newest migration applied to the database (`app_schema_version()`), or `None`
+/// before the first one.
+pub async fn schema_version(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar!("SELECT app_schema_version()")
+        .fetch_one(pool)
+        .await
+}
 
 /// Errors while opening the pool.
 #[derive(Debug, thiserror::Error)]
