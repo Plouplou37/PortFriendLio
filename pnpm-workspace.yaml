@@ -9,3 +9,18 @@ minimumReleaseAge: 1440
 
 # pnpm 10 does not run dependency install scripts unless they are listed here.
 onlyBuiltDependencies: []
+# These packages ship prebuilt binaries for every platform as optional dependencies;
+# their install scripts only matter when building from source, so they stay off.
+ignoredBuiltDependencies:
+  - '@parcel/watcher'
+  - '@swc/core'
+  - esbuild
+  - sharp
+  - unrs-resolver
+
+# Peer ranges that lag behind majors these tools work with (TypeScript 6, Vitest 5).
+peerDependencyRules:
+  allowedVersions:
+    openapi-typescript>typescript: '6'
+    tsconfck>typescript: '6'
+    '@steiger/toolkit>vitest': '5'
