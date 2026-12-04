@@ -4,7 +4,7 @@
 
 PortFriendLio is a private web app for groups of friends who invest. Each person shares their **PEA** and **CTO** as weights (percentages only). When someone buys or sells, everyone following them sees **what** they traded, **how much as a % of the portfolio**, and **why**. The circle can discuss an idea before anyone trades. Each follower also gets the trade converted to the size of their own budget, then places the order themselves at their own broker.
 
-> **Status: pre-code.** The product spec and most of the architecture are settled (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and the [ADRs](docs/adr/)). Implementation starts once the last open decisions are closed.
+> **Status: walking skeleton.** Every service builds, starts hardened and passes its health checks behind Caddy. The foundations are in place and tested: exact money maths, per-user envelope encryption, the append-only ledger and the outbox queue. Product features (sign-in, circles, trades) come next.
 
 ## Core principles
 
@@ -28,27 +28,40 @@ PortFriendLio is a private web app for groups of friends who invest. Each person
 - [`docs/PRODUCT.md`](docs/PRODUCT.md): the full product spec (principles, privacy model, circles, logging, following, data sources, legal, pilot scope, open items).
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the system at a glance (services and networks, key flows, data model, security model, dev environment).
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md): what we protect, who might attack and how (STRIDE per service), the authorization strategy and the residual risks we accept.
+- [`docs/SERVICE_CONTRACTS.md`](docs/SERVICE_CONTRACTS.md): the runtime contract between services (ports, health checks, networks, configuration, secrets, container rules).
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md): setup, daily commands, observability, phone testing, resets and troubleshooting.
 - [`docs/BRAND.md`](docs/BRAND.md): visual identity (Lio the beaver, the "wood & river" palette, typography, app icon and wordmark).
 - [`docs/adr/`](docs/adr/): Architecture Decision Records, one short page per decision with its context, options and consequences.
 
 ## Repository layout
 
 ```
-docs/
-  PRODUCT.md       Product spec
-  ARCHITECTURE.md  System overview, flows, security model
-  THREAT_MODEL.md  Assets, attackers, STRIDE per service, authorization
-  BRAND.md         Mascot, palette, typography
-  adr/             Architecture Decision Records
-.claude/skills/    Claude Code skills used on this project (e.g. /grill-me)
-skills-lock.json   Pinned versions of those skills (restore with `npx skills experimental_install`)
+apps/web/             Next.js PWA, UI only (Feature-Sliced Design)
+packages/api-client/  Typed API client generated from the API's OpenAPI spec
+services/             Rust workspace: api, worker, importer + domain, crypto, db crates, SQL migrations
+infra/                Docker Compose, Caddy, egress proxy, observability profile, secrets (git-ignored)
+.github/              CI, CodeQL, Dependabot
+docs/                 Product spec, architecture, threat model, contracts, runbook, brand, ADRs
+justfile              Task runner: `just` lists every command
+.claude/skills/       Claude Code skills used on this project (e.g. /grill-me)
 ```
 
 ## Development
 
-**Stack:** Next.js (TypeScript, Feature-Sliced Design) for the UI, Rust (Axum + SQLx) for the API, worker and importer, PostgreSQL, Caddy, all run with Docker Compose. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Setup instructions will go here once the code lands.
+**Stack:** Next.js (TypeScript, Feature-Sliced Design) for the UI; Rust (Axum + SQLx) for the API, worker and importer; PostgreSQL; Caddy; all run with Docker Compose. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-**Secrets:** never commit `.env` files, keys or credentials. Use a `.env.example` with placeholder values. User uploads and local databases are ignored by `.gitignore` because they contain real portfolio amounts.
+**Quick start** (Docker, [just](https://github.com/casey/just), Node 22 + pnpm 10; full setup in [`docs/RUNBOOK.md`](docs/RUNBOOK.md)):
+
+```bash
+just gen-secrets   # create local secrets in infra/secrets/ (git-ignored)
+just up            # build and start the hardened stack → https://localhost:8443
+just e2e           # Playwright end-to-end tests against the full stack
+just               # list every other command
+```
+
+**Quality gates:** every pull request runs formatting, linters and type checks, Rust and web unit tests, an OpenAPI contract check, full-stack Playwright tests, secret scanning, dependency audits and CodeQL ([ADR-0016](docs/adr/0016-ci-quality-gates.md)).
+
+**Secrets:** never commit `.env` files, keys or credentials. `.env.example` holds placeholders only, and secrets are mounted as files. User uploads and local databases are ignored by `.gitignore` because they contain real portfolio amounts.
 
 ## Disclaimer
 

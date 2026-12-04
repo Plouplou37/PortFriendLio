@@ -1,0 +1,123 @@
+# Caddy: the single public entry point (ADR-0012, docs/SERVICE_CONTRACTS.md).
+#
+#   https://{$PFL_SITE_ADDRESS}  /api, /api/*  ->  api:8080  (path unchanged, WebSocket /api/ws included)
+#                                everything else -> web:3000
+#   http://   (any host)         308 redirect to https on the published host port
+#
+# Not here on purpose:
+#   - The HTML Content-Security-Policy (with a per-request nonce) is set by the
+#     Next.js middleware, which is the only place that knows the nonce.
+#   - Per-IP rate limiting needs the caddy-ratelimit plugin (a custom build);
+#     until then the api enforces per-user and per-IP limits itself.
+{
+	# No admin API: a configuration change ships as a container restart, never
+	# as a live call to an HTTP endpoint inside the container.
+	admin off
+
+	# Never try to install the local CA into the container's trust store.
+	skip_install_trust
+
+	# Caddy's automatic redirect would point at port 443, but the host publishes
+	# 8443. The explicit http:// site below redirects to the right port.
+	auto_https disable_redirects
+
+	# On SIGTERM, let in-flight requests finish (bounded, so restarts stay fast).
+	grace_period 10s
+
+	servers {
+		# HTTP/3 needs a published UDP port; keep TCP-only protocols.
+		protocols h1 h2
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 2m
+			# No write timeout: it would cut long-lived WebSockets (/api/ws).
+		}
+	}
+
+	# Caddy's own runtime logs, as JSON on stdout.
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Shared by the site below: response headers that apply to every route.
+# Deleting a field defers the whole block until the response is written, so
+# these values also override anything an upstream sends.
+# Referrer-Policy same-origin: links to other sites carry no Referer at all
+# (THREAT_MODEL.md §6), so no path or identifier ever leaks to a third party.
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+		-Via
+	}
+}
+
+# Access log: JSON, one line per request. Personal data is stripped (ADR-0018):
+# client IPs are truncated, query strings (magic-link tokens) and referrers are
+# dropped. Cookie and Authorization headers are redacted by Caddy by default.
+(access_log) {
+	log {
+		output stdout
+		format filter {
+			request>remote_ip ip_mask 16 32
+			request>client_ip ip_mask 16 32
+			request>uri regexp [?].*$ ?[REDACTED]
+			request>headers>Referer delete
+			request>headers>X-Forwarded-For delete
+			wrap json
+		}
+	}
+}
+
+# Local: "localhost". Phone testing over Tailscale: "localhost, <host>.<tailnet>.ts.net"
+# (see docs/RUNBOOK.md). Certificates come from Caddy's internal CA either way.
+{$PFL_SITE_ADDRESS:localhost} {
+	tls internal
+	import access_log
+	import security_headers
+
+	@api path /api /api/*
+	handle @api {
+		# JSON bodies and file uploads (screenshots, PDFs, CSVs) to the importer.
+		request_body {
+			max_size 10MB
+		}
+		header {
+			defer
+			Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		}
+		# No compression on API responses: they may carry CSRF tokens next to
+		# user-controlled data (BREACH), and they are small anyway.
+		reverse_proxy api:8080
+	}
+
+	handle {
+		# The web app is UI only; it never receives large bodies.
+		request_body {
+			max_size 1MB
+		}
+		encode zstd gzip
+		reverse_proxy web:3000
+	}
+}
+
+# Plain HTTP on any host: redirect to HTTPS on the published host port.
+http:// {
+	redir https://{host}:{$PFL_HTTPS_PORT:8443}{uri} 308
+}
+
+# Container healthcheck: loopback only, never published, never logged.
+http://127.0.0.1:2080 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+	respond 404
+}
