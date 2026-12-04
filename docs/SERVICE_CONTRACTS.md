@@ -135,7 +135,7 @@ Source: [`infra/caddy/Caddyfile`](../infra/caddy/Caddyfile).
 | `http://<host>:8080/<path>` | `308` → `https://<host>:8443/<path>` |
 
 - **TLS**: `tls internal` (Caddy's local CA, kept in the `caddy_data` volume). HTTP/1.1 and HTTP/2; no HTTP/3 (no UDP port published).
-- **Every response**: `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`. `Server`, `X-Powered-By` and `Via` are removed. Caddy's values override an upstream's.
+- **Every response**: `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` (no `Referer` is ever sent to another site, [THREAT_MODEL §6](THREAT_MODEL.md#6-baseline-controls)), `Permissions-Policy: camera=(), microphone=(), geolocation=()`. `Server`, `X-Powered-By` and `Via` are removed. Caddy's values override an upstream's.
 - **`/api/*` responses**: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
 - **HTML CSP**: set by the Next.js middleware with a per-request nonce, **not** by Caddy.
 - **Body size limits**: 10 MB on `/api/*` (uploads), 1 MB elsewhere → `413`.

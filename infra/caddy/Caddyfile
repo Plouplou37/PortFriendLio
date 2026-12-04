@@ -46,12 +46,14 @@
 # Shared by the site below: response headers that apply to every route.
 # Deleting a field defers the whole block until the response is written, so
 # these values also override anything an upstream sends.
+# Referrer-Policy same-origin: links to other sites carry no Referer at all
+# (THREAT_MODEL.md §6), so no path or identifier ever leaks to a third party.
 (security_headers) {
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		Referrer-Policy "same-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
 		-X-Powered-By
