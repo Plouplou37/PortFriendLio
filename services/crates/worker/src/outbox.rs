@@ -15,6 +15,11 @@
 //! * **Retries and dead letters.** A failure reschedules the job after an exponential
 //!   backoff. When the attempts are exhausted the job is dead-lettered for an operator,
 //!   instead of blocking the queue or retrying forever.
+//! * **Bounded handlers.** The jobs of a batch run concurrently, each in its own task with
+//!   a timeout of half the lease, so a job always reports back before its lease ends. A
+//!   panic or a hang fails that one job and nothing else.
+//! * **No ordering.** Jobs are claimed oldest first, but run concurrently and may be
+//!   retried, so handlers must not assume any order between jobs.
 //!
 //! The database clock (`now()`) is the only clock involved, so consumers on different
 //! machines never disagree about what is due.
@@ -29,7 +34,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::PgPool;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::AbortOnDropHandle;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -152,7 +159,7 @@ impl Backoff {
 }
 
 /// Consumer tuning.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct OutboxSettings {
     /// Jobs claimed per round trip.
     pub batch_size: u16,
@@ -164,6 +171,9 @@ pub struct OutboxSettings {
     pub lease: Duration,
     /// Pause between polls when the queue is empty.
     pub poll_interval: Duration,
+    /// On shutdown, how long jobs in flight may take to finish. Past it they are
+    /// abandoned: their lease expires and another consumer retries them.
+    pub shutdown_grace: Duration,
 }
 
 impl Default for OutboxSettings {
@@ -173,15 +183,44 @@ impl Default for OutboxSettings {
             max_attempts: 8,
             backoff: Backoff {
                 base: Duration::from_secs(1),
-                max: Duration::from_secs(15 * 60),
+                max: Duration::from_mins(15),
             },
-            lease: Duration::from_secs(5 * 60),
+            lease: Duration::from_mins(5),
             poll_interval: Duration::from_secs(1),
+            // Compose gives the worker 20 s between SIGTERM and SIGKILL.
+            shutdown_grace: Duration::from_secs(10),
         }
     }
 }
 
+/// Settings that cannot work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidSettings {
+    /// `batch_size` is zero: nothing would ever be claimed.
+    #[error("batch_size must be at least 1")]
+    EmptyBatch,
+    /// `max_attempts` is zero: every job would be dead-lettered unseen.
+    #[error("max_attempts must be at least 1")]
+    NoAttempts,
+    /// The lease is too short to leave the handler any time.
+    #[error("lease must be at least 2 ms")]
+    LeaseTooShort,
+}
+
 impl OutboxSettings {
+    /// Checks that the settings can work.
+    pub fn validate(&self) -> Result<(), InvalidSettings> {
+        if self.batch_size == 0 {
+            Err(InvalidSettings::EmptyBatch)
+        } else if self.max_attempts == 0 {
+            Err(InvalidSettings::NoAttempts)
+        } else if self.lease < Duration::from_millis(2) {
+            Err(InvalidSettings::LeaseTooShort)
+        } else {
+            Ok(())
+        }
+    }
+
     /// A handler gets half the lease, so it always finishes (or is abandoned) before
     /// another consumer may claim the same job.
     fn handler_timeout(&self) -> Duration {
@@ -202,29 +241,56 @@ pub enum Outcome {
     LeaseLost,
 }
 
-/// Polls the outbox and runs due jobs.
+/// Polls the outbox and runs due jobs. Cheap to clone: clones share the pool and handlers.
 #[derive(Debug, Clone)]
 pub struct Consumer {
     db: PgPool,
-    registry: HandlerRegistry,
+    registry: Arc<HandlerRegistry>,
     settings: OutboxSettings,
 }
 
 impl Consumer {
     /// Creates a consumer.
-    pub fn new(db: PgPool, registry: HandlerRegistry, settings: OutboxSettings) -> Self {
-        Self {
+    pub fn new(
+        db: PgPool,
+        registry: HandlerRegistry,
+        settings: OutboxSettings,
+    ) -> Result<Self, InvalidSettings> {
+        settings.validate()?;
+        Ok(Self {
             db,
-            registry,
+            registry: Arc::new(registry),
             settings,
-        }
+        })
     }
 
-    /// Polls until `stop` is cancelled. A job in progress is finished first.
+    /// Polls until `stop` is cancelled.
+    ///
+    /// Jobs in flight when `stop` fires get [`OutboxSettings::shutdown_grace`] to finish.
+    /// Past it they are abandoned (their tasks are aborted) and their lease expires, so
+    /// another consumer retries them: the same path as a crash.
     pub async fn run(&self, stop: CancellationToken) {
         tracing::info!(topics = ?self.registry.topics(), "outbox consumer started");
         while !stop.is_cancelled() {
-            let idle = match self.run_once().await {
+            let poll = self.run_once();
+            tokio::pin!(poll);
+            let finished = tokio::select! {
+                result = &mut poll => Some(result),
+                () = stop.cancelled() => None,
+            };
+            let result = if let Some(result) = finished {
+                result
+            } else if let Ok(result) =
+                tokio::time::timeout(self.settings.shutdown_grace, poll).await
+            {
+                result
+            } else {
+                tracing::warn!(
+                    "jobs still running at shutdown were abandoned; they will be retried once their lease expires"
+                );
+                break;
+            };
+            let idle = match result {
                 Ok(claimed) => claimed == 0,
                 Err(error) => {
                     tracing::error!(%error, "outbox poll failed");
@@ -241,15 +307,30 @@ impl Consumer {
         tracing::info!("outbox consumer stopped");
     }
 
-    /// One poll: dead-letters exhausted jobs, then claims and runs a batch.
-    /// Returns the number of jobs claimed.
+    /// One poll: dead-letters exhausted jobs, then claims a batch and runs its jobs
+    /// concurrently. Returns the number of jobs claimed.
+    ///
+    /// Dropping the returned future aborts the jobs in flight; their leases then expire
+    /// and they are retried.
     pub async fn run_once(&self) -> Result<usize, sqlx::Error> {
         self.dead_letter_exhausted().await?;
         let jobs = self.claim().await?;
-        for job in &jobs {
-            self.process(job).await?;
+        let claimed = jobs.len();
+
+        let mut running = JoinSet::new();
+        for job in jobs {
+            let consumer = self.clone();
+            running.spawn(async move { consumer.process(&job).await });
         }
-        Ok(jobs.len())
+        while let Some(joined) = running.join_next().await {
+            match joined {
+                Ok(Ok(_)) => {}
+                // The job keeps its lease: once it expires, the job is claimed again.
+                Ok(Err(error)) => tracing::error!(%error, "could not record a job outcome"),
+                Err(error) => tracing::error!(%error, "job bookkeeping task failed"),
+            }
+        }
+        Ok(claimed)
     }
 
     async fn claim(&self) -> Result<Vec<Job>, sqlx::Error> {
@@ -292,7 +373,7 @@ impl Consumer {
             let carrier = fields
                 .iter()
                 .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
-                .collect();
+                .collect::<HashMap<_, _>>();
             pfl_platform::telemetry::continue_trace(&span, &carrier);
         }
 
@@ -304,8 +385,12 @@ impl Consumer {
             match outcome {
                 Outcome::Done => tracing::info!("job done"),
                 Outcome::Retried => tracing::warn!("job failed, will retry"),
-                Outcome::DeadLettered => tracing::error!("job failed for the last time, dead-lettered"),
-                Outcome::LeaseLost => tracing::warn!("lease expired before completion, result dropped"),
+                Outcome::DeadLettered => {
+                    tracing::error!("job failed for the last time, dead-lettered");
+                }
+                Outcome::LeaseLost => {
+                    tracing::warn!("lease expired before completion, result dropped");
+                }
             }
             Ok(outcome)
         }
@@ -313,22 +398,23 @@ impl Consumer {
         .await
     }
 
-    /// Runs the handler in its own task, so a panic or a hang cannot take the consumer down.
+    /// Runs the handler in its own task, so a panic or a hang cannot take the consumer
+    /// down. The task is aborted on timeout, and when this future is dropped.
     async fn run_handler(&self, job: &Job) -> Result<(), JobError> {
         let Some(handler) = self.registry.get(&job.topic) else {
+            // Retried rather than dead-lettered at once: during a rolling deploy the
+            // producer may know a topic before this worker does.
             return Err(JobError::new(format!("no handler for topic {}", job.topic)));
         };
         let owned = job.clone();
-        let task = tokio::spawn(async move { handler.handle(&owned).await }.in_current_span());
-        let abort = task.abort_handle();
+        let task = AbortOnDropHandle::new(tokio::spawn(
+            async move { handler.handle(&owned).await }.in_current_span(),
+        ));
         match tokio::time::timeout(self.settings.handler_timeout(), task).await {
             Ok(Ok(result)) => result,
             Ok(Err(join_error)) if join_error.is_panic() => Err(JobError::new("handler panicked")),
             Ok(Err(_)) => Err(JobError::new("handler was cancelled")),
-            Err(_) => {
-                abort.abort();
-                Err(JobError::new("handler timed out"))
-            }
+            Err(_) => Err(JobError::new("handler timed out")),
         }
     }
 
@@ -345,7 +431,11 @@ impl Consumer {
         .execute(&self.db)
         .await?
         .rows_affected();
-        Ok(if updated == 1 { Outcome::Done } else { Outcome::LeaseLost })
+        Ok(if updated == 1 {
+            Outcome::Done
+        } else {
+            Outcome::LeaseLost
+        })
     }
 
     async fn fail(&self, job: &Job, error: &JobError) -> Result<Outcome, sqlx::Error> {
