@@ -5,6 +5,25 @@ import prettier from 'eslint-config-prettier/flat';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
 import tseslint from 'typescript-eslint';
 
+// Security: user content must never be injected as raw HTML (docs/THREAT_MODEL.md, web).
+const noRawHtml = {
+  selector: "MemberExpression[property.name='innerHTML']",
+  message: 'Do not write raw HTML: render text through React instead.',
+};
+
+// Rule B2 (docs/BRAND.md): green and red mean performance and nothing else, and never on
+// their own. Only <Change> (src/shared/ui/change.tsx) may use the gain and loss colours.
+const PERFORMANCE_COLOUR = String.raw`/\b(?:text|bg|border|fill|stroke|ring|outline|decoration|from|via|to)-(?:gain|loss)\b/`;
+const performanceColourMessage =
+  'The gain and loss colours are reserved for <Change>, which pairs them with an arrow and a sign (BRAND.md, rule B2).';
+const noPerformanceColours = [
+  { selector: `Literal[value=${PERFORMANCE_COLOUR}]`, message: performanceColourMessage },
+  {
+    selector: `TemplateElement[value.raw=${PERFORMANCE_COLOUR}]`,
+    message: performanceColourMessage,
+  },
+];
+
 export default defineConfig([
   globalIgnores([
     '.next/**',
@@ -22,7 +41,8 @@ export default defineConfig([
   // Only the rules are taken: the plugin itself is already registered by Next's config.
   { rules: jsxA11y.flatConfigs.strict.rules },
 
-  // Type-aware rules catch floating promises and unsafe `any` flows.
+  // Type-aware rules catch floating promises and unsafe `any` flows. The project service
+  // also finds service-worker/tsconfig.json for the service worker.
   {
     files: ['**/*.{ts,tsx,mts}'],
     extends: [tseslint.configs.recommendedTypeChecked],
@@ -38,28 +58,19 @@ export default defineConfig([
     },
   },
   {
-    files: ['service-worker/**/*.ts'],
-    languageOptions: {
-      parserOptions: { projectService: false, project: './service-worker/tsconfig.json' },
-    },
-  },
-  {
     files: ['**/*.{js,mjs}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
 
-  // Security: user content must never be injected as raw HTML (docs/THREAT_MODEL.md, web/T).
   {
     rules: {
       'react/no-danger': 'error',
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: "MemberExpression[property.name='innerHTML']",
-          message: 'Do not write raw HTML: render text through React instead.',
-        },
-      ],
+      'no-restricted-syntax': ['error', noRawHtml, ...noPerformanceColours],
     },
+  },
+  {
+    files: ['src/shared/ui/change.tsx', 'src/shared/ui/change.test.tsx'],
+    rules: { 'no-restricted-syntax': ['error', noRawHtml] },
   },
 
   // Formatting belongs to Prettier: turn off every stylistic rule that could disagree.

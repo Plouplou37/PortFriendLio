@@ -1,9 +1,11 @@
 import { hasLocale } from 'next-intl';
 import { getRequestConfig } from 'next-intl/server';
 
+import type messages from '../../../messages/fr.json';
+
 import { routing, type AppLocale } from './routing';
 
-type Messages = typeof import('../../../messages/fr.json');
+type Messages = typeof messages;
 
 // French is the reference catalogue: English must provide every key it has, which the
 // type below checks at compile time and src/shared/i18n/messages.test.ts at test time.

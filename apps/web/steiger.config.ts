@@ -10,6 +10,11 @@ export default defineConfig([
       // that switches locale or theme), but each one is a real, reusable unit that the
       // next screens will also use. Revisit once the first product features land.
       'fsd/insignificant-slice': 'off',
+      // The app and pages layers are named _app and _pages so that Next.js doesn't
+      // mistake src/app and src/pages for its own routers (the FSD guide for Next.js).
+      // Steiger's layer detection strips that prefix, but this rule compares the raw
+      // folder names and reports "_app" as a typo of "app".
+      'fsd/typo-in-layer-name': 'off',
     },
   },
 ]);
