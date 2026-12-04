@@ -29,7 +29,9 @@ function toDecimal(value: string): Intl.StringNumericLiteral {
   if (!isDecimalString(value)) {
     // A malformed value is a contract bug between the API and the UI: fail loudly
     // rather than display "NaN" next to someone's portfolio.
-    throw new TypeError(`Expected a decimal string such as "1234.56", got ${JSON.stringify(value)}.`);
+    throw new TypeError(
+      `Expected a decimal string such as "1234.56", got ${JSON.stringify(value)}.`,
+    );
   }
   return value;
 }
@@ -65,7 +67,11 @@ export function formatEur(value: string, locale: AppLocale): string {
 }
 
 /** Formats a ratio as a percentage without a sign: "0.064" → "6,4 %" / "6.4%". */
-export function formatPercent(value: string, locale: AppLocale, options: PercentOptions = {}): string {
+export function formatPercent(
+  value: string,
+  locale: AppLocale,
+  options: PercentOptions = {},
+): string {
   return numberFormat(locale, percentOptions(options)).format(toDecimal(value));
 }
 
@@ -107,4 +113,19 @@ export function formatChange(
     .join('');
 
   return { text, direction };
+}
+
+const timeFormatters = new Map<AppLocale, Intl.DateTimeFormat>();
+
+/**
+ * Formats a time of day in the viewer's own time zone: "14:05:09" in both locales.
+ * Call it in the browser only: on the server it would use the server's time zone.
+ */
+export function formatTime(date: Date, locale: AppLocale): string {
+  let formatter = timeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(INTL_LOCALES[locale], { timeStyle: 'medium' });
+    timeFormatters.set(locale, formatter);
+  }
+  return formatter.format(date);
 }

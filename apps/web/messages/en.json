@@ -1,6 +1,6 @@
 {
   "Metadata": {
-    "description": "Follow your friends' portfolios: the trades, the weights and the reasons, never the amounts."
+    "description": "Follow your friends’ portfolios: the trades, the weights and the reasons, never the amounts."
   },
   "Common": {
     "skipToContent": "Skip to content",
@@ -33,7 +33,7 @@
   "Landing": {
     "eyebrow": "Among friends · PEA and CTO accounts",
     "title": "Building together, better",
-    "lead": "Share your portfolios as percentages, never in euros. Follow your friends' trades and, above all, the reasons behind them.",
+    "lead": "Share your portfolios as percentages, never in euros. Follow your friends’ trades and, above all, the reasons behind them.",
     "primaryCta": "How it works",
     "secondaryCta": "Service status",
     "inviteOnly": "Invite-only. A pilot among friends is coming soon.",
@@ -81,7 +81,7 @@
   },
   "NotFound": {
     "title": "Page not found",
-    "body": "This page doesn't exist or has moved.",
+    "body": "This page doesn’t exist or has moved.",
     "home": "Back to home"
   },
   "Footer": {

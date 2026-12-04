@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatChange, formatEur, formatPercent, isDecimalString, MINUS_SIGN } from './format';
+import {
+  formatChange,
+  formatEur,
+  formatPercent,
+  formatTime,
+  isDecimalString,
+  MINUS_SIGN,
+} from './format';
 
 // French uses non-breaking spaces (U+00A0 or U+202F, depending on the ICU version) as the
 // group separator and before "%" and "€", so a number never wraps across two lines.
@@ -84,4 +91,13 @@ describe('decimal string validation', () => {
       expect(() => formatEur(value, 'en')).toThrow(TypeError);
     },
   );
+});
+
+describe('formatTime', () => {
+  // A local time, so the expectation holds in any time zone the tests run in.
+  const afternoon = new Date(2026, 11, 4, 14, 5, 9);
+
+  it.each(['fr', 'en'] as const)('shows a 24-hour time with seconds in "%s"', (locale) => {
+    expect(formatTime(afternoon, locale)).toBe('14:05:09');
+  });
 });

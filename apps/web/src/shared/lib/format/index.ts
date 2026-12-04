@@ -2,6 +2,7 @@ export {
   formatChange,
   formatEur,
   formatPercent,
+  formatTime,
   isDecimalString,
   MINUS_SIGN,
   type ChangeDirection,

@@ -144,8 +144,11 @@
 
   body {
     @apply bg-background font-sans text-foreground antialiased;
-    /* Every number lines up in columns (docs/BRAND.md, Typography). */
-    font-variant-numeric: tabular-nums;
+    /*
+     * Numbers line up in columns (docs/BRAND.md, Typography) through the tabular-nums
+     * utility on numeric UI such as <Change>. Not on the whole body: Inter's tabular
+     * figures also widen the hyphen, which spaces out words such as "vous-même".
+     */
   }
 
   /* Fredoka is for headings only, never for numbers. */

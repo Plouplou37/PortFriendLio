@@ -66,7 +66,7 @@ export function LandingPage() {
           <figure aria-label={t('preview.label')} className="relative mx-auto w-full max-w-sm">
             <div
               aria-hidden="true"
-              className="absolute -inset-3 -z-10 rotate-3 rounded-3xl bg-primary/10"
+              className="absolute -inset-2 -z-10 rotate-2 rounded-3xl bg-primary/10 sm:-inset-3 sm:rotate-3"
             />
             <TradeCard
               author="Camille"
