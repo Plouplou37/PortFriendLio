@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT auth_find_user_by_email($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "auth_find_user_by_email",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "adb158bd4f78a0c42a028adc4f6a4c79b29dc3849101a4967c54071c4bb18f04"
+}

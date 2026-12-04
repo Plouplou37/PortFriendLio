@@ -208,6 +208,15 @@ fn random_key() -> KeyBytes {
     Zeroizing::new(<[u8; KEY_LEN]>::generate())
 }
 
+/// Length in bytes of a one-time token ([`random_token`]).
+pub const TOKEN_LEN: usize = 32;
+
+/// 256 random bits from the OS RNG: the secret behind a session cookie, a magic link,
+/// an enrollment link or an invite link. Only its SHA-256 is ever stored.
+pub fn random_token() -> [u8; TOKEN_LEN] {
+    <[u8; TOKEN_LEN]>::generate()
+}
+
 /// Seals `plaintext` under `key` and returns `header || nonce || ciphertext || tag`.
 fn seal(
     key: &KeyBytes,
@@ -476,6 +485,14 @@ mod tests {
             column: "quantity_enc",
             row,
         }
+    }
+
+    #[test]
+    fn random_tokens_are_32_bytes_and_never_repeat() {
+        let tokens: std::collections::HashSet<[u8; TOKEN_LEN]> =
+            (0..1000).map(|_| random_token()).collect();
+        assert_eq!(tokens.len(), 1000);
+        assert!(!tokens.contains(&[0; TOKEN_LEN]));
     }
 
     #[test]

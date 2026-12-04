@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO sessions (user_id, token_hash, stage, expires_at, authenticated_at, user_agent)\n        VALUES ($1, $2, $3, now() + $4 * interval '1 second',\n                CASE WHEN $3 = 'active' THEN now() END, $5)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Text",
+        "Float8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c31fedd64997cba3fa0e10df8774128f6b2ec12199a17b2c0b8d57d29ee7e31c"
+}
