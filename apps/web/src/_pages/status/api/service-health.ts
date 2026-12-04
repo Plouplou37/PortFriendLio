@@ -1,4 +1,4 @@
-import type { Health } from '@portfriendlio/api-client';
+import type { Health, Readiness } from '@portfriendlio/api-client';
 import { useQuery } from '@tanstack/react-query';
 
 import { apiClient } from '@/shared/api';
@@ -39,9 +39,10 @@ export function useApiReadiness() {
   return useQuery({
     ...healthQueryOptions,
     queryKey: ['health', 'readiness'],
-    queryFn: async ({ signal }): Promise<Health> => {
+    queryFn: async ({ signal }): Promise<Readiness> => {
       const { data, response } = await apiClient.GET('/api/health/ready', { signal });
-      if (!data || data.status !== 'ok' || !response.ok) throw new ApiRequestError(response.status);
+      if (!data || data.status !== 'ready' || !response.ok)
+        throw new ApiRequestError(response.status);
       return data;
     },
   });

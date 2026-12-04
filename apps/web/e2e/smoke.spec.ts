@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 declare global {
   interface Window {
@@ -66,28 +66,19 @@ test('the theme toggle switches to dark mode and remembers it', async ({ page })
   await expectNoCspViolations(page);
 });
 
-type ServiceState = 'ok' | 'unreachable' | 'unavailable';
+// The expected state is fixed by how the tests are run, never derived from the API's own
+// answer: a test that recomputes the expectation with the page's logic shares its bugs.
+// E2E_FULL_STACK=1 (`just e2e`, CI): the whole Compose stack is up, so both checks must be OK.
+// Otherwise (`pnpm --filter web start` alone): there is no API behind /api.
+const fullStack = process.env.E2E_FULL_STACK === '1';
 
-/** What the status page should show for an endpoint, asked directly to the server. */
-async function expectedState(request: APIRequestContext, path: string): Promise<ServiceState> {
-  const response = await request.get(path);
-  if (response.status() === 503) return 'unavailable';
-  const body: unknown = await response.json().catch(() => null);
-  const isHealthy =
-    response.ok() && typeof body === 'object' && body !== null && 'status' in body
-      ? body.status === 'ok'
-      : false;
-  return isHealthy ? 'ok' : 'unreachable';
-}
-
-test('the status page reports what the API answers', async ({ page, request }) => {
-  const api = await expectedState(request, '/api/health');
-  const database = api === 'ok' ? await expectedState(request, '/api/health/ready') : 'unreachable';
+test('the status page reports the API and database state', async ({ page }) => {
+  const expected = fullStack ? 'ok' : 'unreachable';
 
   await page.goto('/fr/status');
   await expect(page.getByRole('heading', { level: 1, name: 'État du service' })).toBeVisible();
-  await expect(page.getByTestId('status-api')).toHaveAttribute('data-state', api);
-  await expect(page.getByTestId('status-database')).toHaveAttribute('data-state', database);
+  await expect(page.getByTestId('status-api')).toHaveAttribute('data-state', expected);
+  await expect(page.getByTestId('status-database')).toHaveAttribute('data-state', expected);
   await expect(page.getByText(/^Dernière vérification à \d{2}:\d{2}:\d{2}$/)).toBeVisible();
   await expectNoCspViolations(page);
 });

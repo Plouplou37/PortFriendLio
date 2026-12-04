@@ -1,3 +1,4 @@
+import type { Health, Readiness } from '@portfriendlio/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -22,7 +23,11 @@ vi.mock('@/shared/api', async () => {
   };
 });
 
-const HEALTHY = { status: 'ok', service: 'api', version: '0.1.0' };
+// Payloads typed against the generated client, and copied from the API's real answers:
+// a shape drift between the API and these fixtures fails the typecheck.
+const HEALTHY: Health = { status: 'ok', service: 'api', version: '0.1.0' };
+const READY: Readiness = { status: 'ready', database: 'ok' };
+const NOT_READY: Readiness = { status: 'unavailable', database: 'unreachable' };
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -69,7 +74,7 @@ describe('<ServiceStatusPanel>', () => {
   });
 
   it('shows OK and the API version when everything answers', async () => {
-    serve({ liveness: () => json(HEALTHY), readiness: () => json(HEALTHY) });
+    serve({ liveness: () => json(HEALTHY), readiness: () => json(READY) });
     renderPanel();
     await expectState('status-api', 'ok');
     await expectState('status-database', 'ok');
@@ -81,7 +86,7 @@ describe('<ServiceStatusPanel>', () => {
   it('shows the database as unavailable when readiness answers 503', async () => {
     serve({
       liveness: () => json(HEALTHY),
-      readiness: () => json({ ...HEALTHY, status: 'unavailable' }, 503),
+      readiness: () => json(NOT_READY, 503),
     });
     renderPanel('fr');
     await expectState('status-api', 'ok');
@@ -113,7 +118,7 @@ describe('<ServiceStatusPanel>', () => {
     renderPanel();
     await expectState('status-api', 'unreachable');
 
-    serve({ liveness: () => json(HEALTHY), readiness: () => json(HEALTHY) });
+    serve({ liveness: () => json(HEALTHY), readiness: () => json(READY) });
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
 
     await expectState('status-api', 'ok');

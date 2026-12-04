@@ -2,21 +2,26 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PortFriendLio API",
-    "version": "0.1.0",
-    "description": "Hand-written wave-1 snapshot covering the health endpoints only. It will be replaced by the specification generated from the Rust API."
+    "description": "Share portfolios as weights, never amounts. Every route lives under /api. Decimals travel as strings (ADR-0008).",
+    "license": {
+      "name": ""
+    },
+    "version": "0.1.0"
   },
   "paths": {
     "/api/health": {
       "get": {
-        "operationId": "health",
-        "summary": "Liveness: the API process is up",
         "tags": ["health"],
+        "summary": "The api process is up. Says nothing about its dependencies.",
+        "operationId": "live",
         "responses": {
           "200": {
-            "description": "The API is up.",
+            "description": "The api process is up",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Health" }
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
               }
             }
           }
@@ -25,23 +30,27 @@
     },
     "/api/health/ready": {
       "get": {
-        "operationId": "healthReady",
-        "summary": "Readiness: the API can reach its database",
         "tags": ["health"],
+        "summary": "The api can serve traffic: Postgres answers.",
+        "operationId": "ready",
         "responses": {
           "200": {
-            "description": "The API is ready to serve requests.",
+            "description": "Postgres is reachable",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Health" }
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
               }
             }
           },
           "503": {
-            "description": "The API is up but its database is unreachable.",
+            "description": "Postgres is unreachable",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Health" }
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
               }
             }
           }
@@ -51,28 +60,63 @@
   },
   "components": {
     "schemas": {
+      "ErrorBody": {
+        "type": "object",
+        "description": "Body of every error response: a stable, machine-readable code and nothing else, so\nerrors never echo input or internals.",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Snake-case error code, e.g. `not_found`.",
+            "example": "not_found"
+          }
+        }
+      },
       "Health": {
         "type": "object",
+        "description": "Liveness payload: `{\"status\":\"ok\",\"service\":\"api\",\"version\":\"0.1.0\"}`.",
         "required": ["status", "service", "version"],
-        "additionalProperties": false,
         "properties": {
-          "status": {
-            "type": "string",
-            "description": "\"ok\" when the check passes.",
-            "examples": ["ok"]
-          },
           "service": {
             "type": "string",
-            "description": "The service that answered.",
-            "examples": ["api"]
+            "description": "Service name.",
+            "example": "api"
+          },
+          "status": {
+            "type": "string",
+            "description": "Always `ok`: answering at all is the signal.",
+            "example": "ok"
           },
           "version": {
             "type": "string",
-            "description": "The service version (semver).",
-            "examples": ["0.1.0"]
+            "description": "Semantic version of the running build.",
+            "example": "0.1.0"
+          }
+        }
+      },
+      "Readiness": {
+        "type": "object",
+        "description": "Readiness payload.",
+        "required": ["status", "database"],
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "`ok` or `unreachable`.",
+            "example": "ok"
+          },
+          "status": {
+            "type": "string",
+            "description": "`ready` when the api can serve traffic, `unavailable` otherwise.",
+            "example": "ready"
           }
         }
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "health",
+      "description": "Liveness and readiness probes"
+    }
+  ]
 }

@@ -11,8 +11,8 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Liveness: the API process is up */
-    get: operations['health'];
+    /** The api process is up. Says nothing about its dependencies. */
+    get: operations['live'];
     put?: never;
     post?: never;
     delete?: never;
@@ -28,8 +28,8 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Readiness: the API can reach its database */
-    get: operations['healthReady'];
+    /** The api can serve traffic: Postgres answers. */
+    get: operations['ready'];
     put?: never;
     post?: never;
     delete?: never;
@@ -42,22 +42,47 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * @description Body of every error response: a stable, machine-readable code and nothing else, so
+     *     errors never echo input or internals.
+     */
+    ErrorBody: {
+      /**
+       * @description Snake-case error code, e.g. `not_found`.
+       * @example not_found
+       */
+      error: string;
+    };
+    /** @description Liveness payload: `{"status":"ok","service":"api","version":"0.1.0"}`. */
     Health: {
       /**
-       * @description The service that answered.
+       * @description Service name.
        * @example api
        */
       service: string;
       /**
-       * @description "ok" when the check passes.
+       * @description Always `ok`: answering at all is the signal.
        * @example ok
        */
       status: string;
       /**
-       * @description The service version (semver).
+       * @description Semantic version of the running build.
        * @example 0.1.0
        */
       version: string;
+    };
+    /** @description Readiness payload. */
+    Readiness: {
+      /**
+       * @description `ok` or `unreachable`.
+       * @example ok
+       */
+      database: string;
+      /**
+       * @description `ready` when the api can serve traffic, `unavailable` otherwise.
+       * @example ready
+       */
+      status: string;
     };
   };
   responses: never;
@@ -68,7 +93,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-  health: {
+  live: {
     parameters: {
       query?: never;
       header?: never;
@@ -77,7 +102,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The API is up. */
+      /** @description The api process is up */
       200: {
         headers: {
           [name: string]: unknown;
@@ -88,7 +113,7 @@ export interface operations {
       };
     };
   };
-  healthReady: {
+  ready: {
     parameters: {
       query?: never;
       header?: never;
@@ -97,22 +122,22 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The API is ready to serve requests. */
+      /** @description Postgres is reachable */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['Health'];
+          'application/json': components['schemas']['Readiness'];
         };
       };
-      /** @description The API is up but its database is unreachable. */
+      /** @description Postgres is unreachable */
       503: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['Health'];
+          'application/json': components['schemas']['Readiness'];
         };
       };
     };
