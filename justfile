@@ -10,6 +10,9 @@ set dotenv-load := true
 
 compose := "docker compose -f infra/compose.yaml"
 compose_dev := compose + " -f infra/compose.dev.yaml"
+# The throwaway test database (`just test-db`). Fixed, documented credentials:
+# it is reachable on loopback only and holds nothing real. Bash expands the port.
+test_db_url := "postgres://pfl_test:pfl-test-only@127.0.0.1:${PFL_TEST_DB_PORT:-55439}/pfl_test"
 # Container-side paths passed to docker must not be rewritten by Git Bash.
 export MSYS_NO_PATHCONV := "1"
 
@@ -29,6 +32,38 @@ gen-secrets:
 ca-cert:
     {{ compose }} cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-local-root.crt
     @echo "Wrote caddy-local-root.crt. Trust it as described in docs/RUNBOOK.md, then delete the file."
+
+# Create the founder account and print its one-time enrollment link (valid 24 h)
+[group('setup')]
+[positional-arguments]
+[script("bash", "-euo", "pipefail")]
+founder email name locale="fr": gen-secrets
+    # Both `just founder email=you@example.test name="Alex"` and
+    # `just founder you@example.test "Alex"` work. just has no named arguments:
+    # an optional leading `email=`, `name=` or `locale=` names the value instead
+    # of its position.
+    email='' name='' locale='' seen=' ' slots=(email name locale) i=0
+    for arg in "$@"; do
+      key="${slots[i]}"
+      i=$((i + 1))
+      case "$arg" in
+        email=* | name=* | locale=*) key="${arg%%=*}" && arg="${arg#*=}" ;;
+      esac
+      case "$seen" in
+        *" $key "*) echo "error: $key is given twice (unnamed values go in the order email, name, locale). Usage: just founder email=<address> name=<display name> [locale=fr]" >&2; exit 2 ;;
+      esac
+      seen+="$key "
+      printf -v "$key" '%s' "$arg"
+    done
+    for key in email name locale; do
+      if [ -z "${!key}" ]; then
+        echo "error: $key is empty. Usage: just founder email=<address> name=<display name> [locale=fr]" >&2
+        exit 2
+      fi
+    done
+    echo "Creating the founder account. The enrollment link printed below is valid 24 h, for a single use:" >&2
+    echo "treat it like a password until you have used it." >&2
+    {{ compose }} run --rm --no-TTY api admin create-founder --email "$email" --display-name "$name" --locale "$locale"
 
 # ── Full stack (Docker Compose) ──────────────────────────────────────────────
 
@@ -54,10 +89,15 @@ down:
 logs *services:
     {{ compose }} --profile '*' logs --follow --tail=100 {{ services }}
 
-# Show the containers and their health
+# Show the containers and their health (and the exit code of the migrate job)
 [group('stack')]
 ps:
-    {{ compose }} --profile '*' ps
+    {{ compose }} --profile '*' ps --all
+
+# Apply the pending database migrations (`just up` does it too; useful after pulling)
+[group('stack')]
+migrate: gen-secrets
+    {{ compose }} run --rm migrate
 
 # Open psql in the database container
 [group('stack')]
@@ -77,18 +117,36 @@ nuke:
 [group('dev')]
 dev-db: gen-secrets
     {{ compose_dev }} up -d --wait postgres
-    @echo "Postgres on 127.0.0.1:${PFL_DB_PORT:-5432} (user portfriendlio, password in infra/secrets/db_password.txt)"
+    @echo "Postgres on 127.0.0.1:${PFL_DB_PORT:-5432}. A native api connects as pfl_api:"
+    @echo "  DATABASE_URL=postgres://pfl_api:<api_db_password>@localhost:${PFL_DB_PORT:-5432}/portfriendlio (password in infra/secrets/api_db_password.txt)"
 
-# Run every test suite (Rust needs the dev database)
+# Start the throwaway test database on 127.0.0.1:${PFL_TEST_DB_PORT:-55439} (in memory, fixed test credentials)
+[group('dev')]
+test-db:
+    {{ compose_dev }} --profile test up -d --wait postgres-test
+    @echo "Test database: {{ test_db_url }}"
+
+# Run every test suite (Rust needs the test database)
 [group('dev')]
 test: test-rust test-web
 
-# Rust tests, against the dev database
+# Rust tests, against the test database (an exported DATABASE_URL wins)
 [group('dev')]
-test-rust: dev-db
+test-rust: test-db
     cd services && \
-      DATABASE_URL="${DATABASE_URL:-postgres://portfriendlio:$(cat ../infra/secrets/db_password.txt)@localhost:${PFL_DB_PORT:-5432}/portfriendlio}" \
+      DATABASE_URL="${DATABASE_URL:-{{ test_db_url }}}" \
       SQLX_OFFLINE=true cargo test --workspace --locked
+
+# Refresh services/.sqlx (the offline query cache CI builds with) against the test database
+[group('dev')]
+sqlx-prepare: test-db
+    # The migrations grant to the application roles: create them first (idempotent).
+    {{ compose_dev }} --profile test exec -T postgres-test \
+      psql -v ON_ERROR_STOP=1 --quiet --no-psqlrc --username=pfl_test --dbname=pfl_test \
+      < services/crates/db/src/testing/roles.sql
+    cd services && export DATABASE_URL="{{ test_db_url }}" && \
+      sqlx migrate run --source migrations && \
+      cargo sqlx prepare --workspace -- --all-targets
 
 # Web unit tests
 [group('dev')]

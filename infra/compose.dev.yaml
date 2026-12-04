@@ -1,8 +1,9 @@
-# Native development override: publishes Postgres on the host loopback so that
-# `cargo run`, `cargo test` and `sqlx` running on the host can reach it.
+# Native development override: Postgres on the host loopback, for `cargo run`,
+# `cargo test` and `sqlx` running on the host.
 #
-#   just dev-db
-#   (docker compose -f infra/compose.yaml -f infra/compose.dev.yaml up -d --wait postgres)
+#   just dev-db     the stack's Postgres, published on 127.0.0.1:${PFL_DB_PORT:-5432}
+#   just test-db    a throwaway Postgres for the tests, on 127.0.0.1:${PFL_TEST_DB_PORT:-55439}
+#   (docker compose -f infra/compose.yaml -f infra/compose.dev.yaml …)
 #
 # Never use this file on a server: Postgres is never published there (ADR-0012).
 services:
@@ -13,6 +14,56 @@ services:
     # networks, so Postgres joins one extra (non-internal) network in dev mode.
     networks: [data, devhost]
 
+  # Throwaway cluster for the Rust tests and `just sqlx-prepare`. Tests never
+  # run against the stack's database: its roles have real passwords. The test
+  # helpers create pfl_migrator, pfl_api and pfl_worker here themselves.
+  postgres-test:
+    profiles: [test]
+    # Same pinned image as `postgres` in compose.yaml: bump both together.
+    image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    # Same hardening as `postgres` (see compose.yaml for why uid 999 needs no
+    # capability).
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Fixed test credentials, published in the docs: a throwaway reachable on
+      # loopback only, never a real secret.
+      POSTGRES_USER: pfl_test
+      POSTGRES_PASSWORD: pfl-test-only
+      POSTGRES_DB: pfl_test
+    # The data is disposable: no fsync, less WAL, and WAL capped so the tmpfs
+    # below never fills up when tests create many databases.
+    command: ["postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "max_wal_size=256MB"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+      - /var/run/postgresql:size=1m,mode=0775,uid=999,gid=999,noexec,nosuid,nodev
+      # The whole cluster lives in memory: gone when the container stops.
+      - /var/lib/postgresql:size=1g,mode=0700,uid=999,gid=999,noexec,nosuid,nodev
+    shm_size: 128m
+    ports:
+      - "127.0.0.1:${PFL_TEST_DB_PORT:-55439}:5432"
+    # devhost only: no stack service can reach this database.
+    networks: [devhost]
+    healthcheck:
+      # Over TCP, like `postgres`: the init-time server listens on the socket only.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=pfl_test", "--dbname=pfl_test"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        # tmpfs pages count against this limit.
+        limits: { cpus: "2.0", memory: 1536M, pids: 256 }
+
 networks:
   devhost:
-    # Postgres only, in native development mode.
+    # Postgres only (and postgres-test), in native development mode.
