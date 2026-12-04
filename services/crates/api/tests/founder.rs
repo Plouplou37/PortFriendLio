@@ -61,6 +61,12 @@ async fn the_founder_gets_an_account_a_data_key_and_a_one_time_link(pool: PgPool
     assert_eq!(token_of(&founder.link.url).len(), 43);
     let text = instructions(&founder, "Camille@Example.test");
     assert!(text.contains(&founder.link.url));
+    assert!(text.starts_with("The founder account was created for Camille@Example.test."));
+    let expiry = founder.link.expires_at.replace_nanosecond(0).unwrap();
+    let expiry = expiry
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    assert!(text.contains(&format!("before {expiry}:")), "{text}");
 
     // The account, its wrapped data key (which the master key opens), its open link.
     let (email, name, locale): (String, String, String) =

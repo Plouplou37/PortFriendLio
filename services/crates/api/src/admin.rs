@@ -139,11 +139,17 @@ pub fn instructions(founder: &Founder, email: &str) -> String {
     } else {
         "The founder account was created"
     };
+    // Whole seconds, UTC: e.g. 2026-12-05T22:11:24Z.
     let expires = founder
         .link
         .expires_at
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_else(|_| "in 24 hours".to_owned());
+        .replace_nanosecond(0)
+        .ok()
+        .and_then(|at| {
+            at.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "24 hours from now".to_owned());
     format!(
         "{what} for {email}.\n\
          Open this one-time link on the device you will sign in with, before {expires}:\n\n  \
