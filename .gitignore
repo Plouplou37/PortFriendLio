@@ -22,6 +22,7 @@ tmp/
 *.sqlite
 *.sqlite3
 *.db
+*.dump
 
 # ── Dependencies ───────────────────────────────────────────────────
 node_modules/
