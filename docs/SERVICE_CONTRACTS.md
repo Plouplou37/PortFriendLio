@@ -124,6 +124,21 @@ Every secret reaches a service as a file, never as a plain variable: the app rea
 
 `PUBLIC_ORIGIN` is the origin the browser sees. The api uses it for the CSRF Origin check, cookie scope and the passkey relying-party id, so it changes when testing over Tailscale.
 
+### Host settings (`.env`)
+
+Read by Compose when it builds the configuration, not by the apps. Every one is optional.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PFL_BIND_IP` | `127.0.0.1` | Host interface Caddy's ports are published on. Loopback on a laptop (Tailscale also connects through it); `0.0.0.0` only on a server behind a firewall. |
+| `PFL_HTTPS_PORT`, `PFL_HTTP_PORT` | `8443`, `8080` | Published host ports for Caddy's 443 and 80. |
+| `PFL_SITE_ADDRESS` | `localhost` | The site names Caddy serves (and certifies). |
+| `PUBLIC_ORIGIN` | `https://localhost:8443` | Passed to the api (above). |
+| `PFL_GRAFANA_PORT` | `3001` | Grafana on `127.0.0.1` (observability profile). |
+| `PFL_DB_PORT` | `5432` | Postgres on `127.0.0.1`, only with `infra/compose.dev.yaml` (`just dev-db`). |
+| `PFL_IMAGE_TAG` | `local` | Tag of the locally built images. |
+| `RUST_LOG`, `OTEL_EXPORTER_OTLP_ENDPOINT` | `info`, unset | Passed to the services (above). |
+
 ## 4. Routing and headers (Caddy)
 
 Source: [`infra/caddy/Caddyfile`](../infra/caddy/Caddyfile).
