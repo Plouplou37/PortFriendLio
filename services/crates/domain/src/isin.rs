@@ -131,13 +131,15 @@ impl From<Isin> for String {
 mod tests {
     use super::*;
 
-    const REAL_ISINS: [&str; 6] = [
+    const REAL_ISINS: [&str; 8] = [
         "FR0000121014", // LVMH
         "US0378331005", // Apple
         "DE0007164600", // SAP
         "IE00B4L5Y983", // iShares Core MSCI World
         "FR0000131104", // BNP Paribas
         "NL0010273215", // ASML
+        "AU0000XVGZA3", // Treasury Corp. of Victoria: five letters in the national code
+        "GB0002634946", // BAE Systems
     ];
 
     #[test]

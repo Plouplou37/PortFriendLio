@@ -549,6 +549,42 @@ mod tests {
     }
 
     #[test]
+    fn trade_size_rounds_half_to_even() {
+        // 1 € of 2 000 000 000 000 € is exactly 0.00000000005 %: a tie at the 11th place.
+        let portfolio = eur(dec!(2000000000000));
+        let size = trade_size(qty(dec!(1)), price(dec!(1)), portfolio).unwrap();
+        assert_eq!(size, Weight::ZERO);
+        // 3 € → 0.00000000015 % and 5 € → 0.00000000025 %: both ties go to the even neighbour.
+        let size = trade_size(qty(dec!(3)), price(dec!(1)), portfolio).unwrap();
+        assert_eq!(size.as_percent(), dec!(0.0000000002));
+        let size = trade_size(qty(dec!(5)), price(dec!(1)), portfolio).unwrap();
+        assert_eq!(size.as_percent(), dec!(0.0000000002));
+    }
+
+    #[test]
+    fn single_holding_and_no_cash_is_the_whole_portfolio() {
+        let holdings = [holding(SAP, dec!(0.000001))];
+        let prices = BTreeMap::from([(isin(SAP), price(dec!(0.0001)))]);
+        let weights = portfolio_weights(&holdings, &prices, eur(dec!(0))).unwrap();
+        assert_eq!(weights.positions[0].weight, Weight::FULL);
+        assert_eq!(weights.cash, Weight::ZERO);
+    }
+
+    #[test]
+    fn a_tiny_line_beside_a_huge_one_still_sums_to_one_hundred() {
+        // 0.01 € next to 10¹² €: 10⁻¹² %, below the weight scale, so it shows as 0 % and the
+        // big line takes the full 100 %.
+        let holdings = [holding(LVMH, dec!(1000000000)), holding(BNP, dec!(0.0001))];
+        let prices = BTreeMap::from([
+            (isin(LVMH), price(dec!(1000))),
+            (isin(BNP), price(dec!(100))),
+        ]);
+        let weights = portfolio_weights(&holdings, &prices, eur(dec!(0))).unwrap();
+        assert_eq!(weights.positions[0].weight, Weight::FULL);
+        assert_eq!(weights.positions[1].weight, Weight::ZERO);
+    }
+
+    #[test]
     fn trade_size_errors() {
         assert_eq!(
             trade_size(qty(dec!(1)), price(dec!(10)), eur(dec!(0))),

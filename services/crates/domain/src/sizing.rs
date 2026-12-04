@@ -9,13 +9,17 @@
 //!   budget.
 //! - **Sell**: the same fraction of the follower's line as the leader sold of theirs.
 //!
+//! Weights and line fractions are themselves rounded at [`WEIGHT_SCALE`] (a third is
+//! 33.3333333333 %). Before anything is floored, a result within that rounding error of the next
+//! cent or whole share is taken to be it: a third of 3 000 € is 1 000 €, not 999.99 €.
+//!
 //! The app never places the order: the follower does, at their own broker.
 
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 
 use crate::money::{Amount, Price, Quantity};
-use crate::weights::{LineFraction, Weight};
+use crate::weights::{LineFraction, WEIGHT_SCALE, Weight};
 
 /// Decimal places of a fractional-share suggestion (a millionth of a share, finer than what
 /// brokers offering fractional shares accept).
@@ -35,7 +39,8 @@ pub enum SizingError {
 /// A suggested buy, sized to the follower's budget. Sensitive (amounts and quantities).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuySuggestion {
-    /// Weight × budget, floored to the currency's minor unit. Never above the budget.
+    /// Weight × budget, floored to the currency's minor unit once the weight's own rounding is
+    /// absorbed. Never above the budget.
     pub target_amount: Amount,
     /// The most whole shares whose cost fits in `target_amount`.
     pub whole_shares: Quantity,
@@ -60,13 +65,16 @@ pub fn suggest_buy(
         return Err(SizingError::CurrencyMismatch);
     }
 
-    // Weight ≤ 100 % and rounding toward zero keep the target within the budget.
-    let target = budget
+    let minor_units = currency.minor_units();
+    let exact = budget
         .value()
         .checked_mul(trade_weight.as_percent())
         .and_then(|scaled| scaled.checked_div(Decimal::ONE_HUNDRED))
-        .ok_or(SizingError::Overflow)?
-        .round_dp_with_strategy(currency.minor_units(), RoundingStrategy::ToZero);
+        .ok_or(SizingError::Overflow)?;
+    // Weight ≤ 100 % and flooring keep the target within the budget; the cap keeps it there
+    // even when absorbing the weight's rounding moves it up to the next cent.
+    let target = floor_absorbing(exact, minor_units, weight_rounding_error(budget.value())?)?
+        .min(budget.value().trunc_with_scale(minor_units));
 
     let whole = max_shares_within(target, price.value(), 0)?;
     let fractional = max_shares_within(target, price.value(), FRACTIONAL_SHARE_SCALE)?;
@@ -86,21 +94,55 @@ fn cost(shares: Decimal, price: Decimal) -> Result<Decimal, SizingError> {
     shares.checked_mul(price).ok_or(SizingError::Overflow)
 }
 
+/// How far `base × weight` can be from `base × the exact share` it stands for.
+///
+/// A [`Weight`] or [`LineFraction`] keeps [`WEIGHT_SCALE`] places of a percent, so it is within
+/// one unit of 10⁻¹² (as a fraction of one) of the true share: rounded half-to-even by
+/// [`crate::trade_size`] and [`crate::sell_fraction`], apportioned by
+/// [`crate::portfolio_weights`].
+fn weight_rounding_error(base: Decimal) -> Result<Decimal, SizingError> {
+    base.checked_mul(Decimal::new(1, WEIGHT_SCALE + 2))
+        .ok_or(SizingError::Overflow)
+}
+
+/// Rounds a non-negative `value` down to `scale` places, unless it sits within `tolerance` below
+/// the next step: that gap is rounding inherited from a weight, so the value rounds up instead.
+fn floor_absorbing(value: Decimal, scale: u32, tolerance: Decimal) -> Result<Decimal, SizingError> {
+    let up = value.round_dp_with_strategy(scale, RoundingStrategy::ToPositiveInfinity);
+    let gap = up.checked_sub(value).ok_or(SizingError::Overflow)?;
+    Ok(if gap <= tolerance {
+        up
+    } else {
+        value.round_dp_with_strategy(scale, RoundingStrategy::ToZero)
+    })
+}
+
 /// The largest multiple of `10^-scale` shares whose cost at `price` stays within `budget`.
 ///
 /// Decimal division rounds at 28 significant digits, so the quotient may land one step off; the
-/// result is then checked, and corrected, with multiplication.
+/// result is then checked, and corrected, with multiplication. Each correction must move by
+/// exactly one step: past 28 significant digits decimal addition rounds silently (10²⁴ + 10⁻⁶ is
+/// 10²⁴), and such a share count is reported as an overflow instead of looping forever.
 fn max_shares_within(budget: Decimal, price: Decimal, scale: u32) -> Result<Decimal, SizingError> {
     let step = Decimal::new(1, scale);
+    let shift = |shares: Decimal, delta: Decimal| -> Result<Decimal, SizingError> {
+        let moved = shares.checked_add(delta).ok_or(SizingError::Overflow)?;
+        if moved.checked_sub(shares) == Some(delta) {
+            Ok(moved)
+        } else {
+            Err(SizingError::Overflow)
+        }
+    };
+
     let mut shares = budget
         .checked_div(price)
         .ok_or(SizingError::Overflow)?
         .trunc_with_scale(scale);
     while shares > Decimal::ZERO && cost(shares, price)? > budget {
-        shares = shares.checked_sub(step).ok_or(SizingError::Overflow)?;
+        shares = shift(shares, -step)?;
     }
     loop {
-        let next = shares.checked_add(step).ok_or(SizingError::Overflow)?;
+        let next = shift(shares, step)?;
         if cost(next, price)? > budget {
             break;
         }
@@ -135,15 +177,27 @@ pub const fn suggest_sell(fraction: LineFraction) -> SellSuggestion {
 impl SellSuggestion {
     /// Applies the fraction to `holding`.
     ///
-    /// The fraction itself was rounded at [`crate::WEIGHT_SCALE`] (a third is 33.3333333333 %),
-    /// so the product is rounded to [`FRACTIONAL_SHARE_SCALE`] to absorb that error before
-    /// flooring: selling a third of 3 shares gives 1 share, not 0. The result never exceeds the
+    /// The fraction itself was rounded at [`WEIGHT_SCALE`] (a third is 33.3333333333 %), so a
+    /// product within that rounding error of a whole number is taken to be it, and the rest is
+    /// rounded to [`FRACTIONAL_SHARE_SCALE`], before flooring: a third of 3 shares is 1 share,
+    /// not 0, and a third of 3 000 000 is 1 000 000, not 999 999. The result never exceeds the
     /// holding.
     pub fn shares_to_sell(&self, holding: Quantity) -> Result<SellShares, SizingError> {
-        let fractional = holding
+        let exact = holding
             .value()
             .checked_mul(self.fraction.as_fraction())
+            .ok_or(SizingError::Overflow)?;
+        let nearest_whole = exact.round();
+        let distance = nearest_whole
+            .checked_sub(exact)
             .ok_or(SizingError::Overflow)?
+            .abs();
+        let snapped = if distance <= weight_rounding_error(holding.value())? {
+            nearest_whole
+        } else {
+            exact
+        };
+        let fractional = snapped
             .round_dp_with_strategy(
                 FRACTIONAL_SHARE_SCALE,
                 RoundingStrategy::MidpointNearestEven,
@@ -162,6 +216,7 @@ impl SellSuggestion {
 mod tests {
     use super::*;
     use crate::money::Currency;
+    use crate::weights::{sell_fraction, trade_size};
     use rust_decimal_macros::dec;
 
     fn eur(value: Decimal) -> Amount {
@@ -259,6 +314,68 @@ mod tests {
     }
 
     #[test]
+    fn share_counts_beyond_decimal_precision_are_an_error_not_a_hang() {
+        // 10²⁰ € at 0.0001 € is 10²⁴ shares: the quotient fits, but 10²⁴ + 10⁻⁶ rounds back to
+        // 10²⁴, which used to spin the correction loop forever.
+        let budget = eur(Decimal::from(10_u64.pow(10)) * Decimal::from(10_u64.pow(10)));
+        assert_eq!(
+            suggest_buy(Weight::FULL, budget, price(dec!(0.0001))),
+            Err(SizingError::Overflow)
+        );
+    }
+
+    #[test]
+    fn a_third_of_the_portfolio_is_a_third_of_the_budget() {
+        // The leader puts 1 000 € of a 3 000 € portfolio in a 100 € share: the weight is stored
+        // as 33.3333333333 %. A 3 000 € follower should be told 1 000 € and 10 shares, not
+        // 999.99 € and 9.
+        let w = trade_size(qty(dec!(10)), price(dec!(100)), eur(dec!(3000))).unwrap();
+        assert_eq!(w.as_percent(), dec!(33.3333333333));
+        let s = suggest_buy(w, eur(dec!(3000)), price(dec!(100))).unwrap();
+        assert_eq!(s.target_amount.value(), dec!(1000));
+        assert_eq!(s.whole_shares.value(), dec!(10));
+        assert_eq!(s.whole_shares_cost.value(), dec!(1000));
+        assert_eq!(s.fractional_shares.value(), dec!(10));
+    }
+
+    #[test]
+    fn absorbing_the_weight_rounding_never_exceeds_the_budget() {
+        // A gap of up to one unit of the weight (10⁻¹² of the budget) is absorbed…
+        let s = suggest_buy(weight(dec!(99.9999999999)), eur(dec!(100)), price(dec!(1))).unwrap();
+        assert_eq!(s.target_amount.value(), dec!(100));
+        // …a larger one is a real shortfall and is floored.
+        let s = suggest_buy(weight(dec!(99.9999999998)), eur(dec!(100)), price(dec!(1))).unwrap();
+        assert_eq!(s.target_amount.value(), dec!(99.99));
+        // On a huge budget with sub-cent digits the tolerance spans the next cent, which would
+        // be above the budget: the target is capped at the budget's last whole cent.
+        let budget = eur(dec!(100000000000.009));
+        let s = suggest_buy(Weight::FULL, budget, price(dec!(1000000))).unwrap();
+        assert_eq!(s.target_amount.value(), dec!(100000000000.00));
+        assert_eq!(s.whole_shares.value(), dec!(100000));
+    }
+
+    #[test]
+    fn product_spec_buy_example() {
+        // PRODUCT §9: "the trade's % × your budget, giving a € amount and an approximate number
+        // of shares". The leader buys 2 × 75 € in a 5 000 € portfolio (3 %); the follower's
+        // budget is 5 000 € and the share now trades at 142.50 € (ARCHITECTURE flow (c)).
+        let w = trade_size(qty(dec!(2)), price(dec!(75)), eur(dec!(5000))).unwrap();
+        let s = suggest_buy(w, eur(dec!(5000)), price(dec!(142.50))).unwrap();
+        assert_eq!(s.target_amount.value(), dec!(150));
+        assert_eq!(s.whole_shares.value(), dec!(1));
+    }
+
+    #[test]
+    fn product_spec_sell_example() {
+        // PRODUCT §9: "sold half his LVMH → sell half of yours".
+        let half = sell_fraction(qty(dec!(5)), qty(dec!(10))).unwrap();
+        assert_eq!(half.as_percent(), dec!(50));
+        let shares = suggest_sell(half).shares_to_sell(qty(dec!(8))).unwrap();
+        assert_eq!(shares.fractional.value(), dec!(4));
+        assert_eq!(shares.whole.value(), dec!(4));
+    }
+
+    #[test]
     fn sell_half() {
         let s = suggest_sell(fraction(dec!(50)));
         let shares = s.shares_to_sell(qty(dec!(7))).unwrap();
@@ -279,6 +396,22 @@ mod tests {
             s.shares_to_sell(qty(dec!(3))).unwrap().whole.value(),
             dec!(2)
         );
+    }
+
+    #[test]
+    fn sell_a_third_of_a_large_holding() {
+        // 3 000 000 × 0.333333333333 = 999 999.999999: below the 6-place rounding, it used to
+        // floor to 999 999. The gap is within the fraction's own rounding, so it is 1 000 000.
+        let third = sell_fraction(qty(dec!(1)), qty(dec!(3))).unwrap();
+        let shares = suggest_sell(third)
+            .shares_to_sell(qty(dec!(3000000)))
+            .unwrap();
+        assert_eq!(shares.fractional.value(), dec!(1000000));
+        assert_eq!(shares.whole.value(), dec!(1000000));
+        // A genuinely fractional result is kept, rounded to the fractional-share scale.
+        let shares = suggest_sell(third).shares_to_sell(qty(dec!(2))).unwrap();
+        assert_eq!(shares.fractional.value(), dec!(0.666667));
+        assert_eq!(shares.whole.value(), dec!(0));
     }
 
     #[test]

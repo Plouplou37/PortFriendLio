@@ -13,14 +13,15 @@ use rust_decimal::prelude::ToPrimitive;
 ///
 /// `raw` must be non-negative and `target` a multiple of `10^-scale` close to `raw`'s sum (the
 /// residual is distributed one unit per share, cycling if ever needed). Ties are broken by
-/// position, so the output is deterministic. Returns `None` on arithmetic overflow, an empty
-/// input with a non-zero target, or a residual that can't be absorbed without a negative share.
+/// position, so the output is deterministic. Returns `None` on arithmetic overflow, a scale
+/// above 28, an empty input with a non-zero target, or a residual that can't be absorbed without
+/// a negative share.
 pub(crate) fn apportion(raw: &[Decimal], target: Decimal, scale: u32) -> Option<Vec<Decimal>> {
     if raw.is_empty() {
         return target.is_zero().then(Vec::new);
     }
 
-    let unit = Decimal::new(1, scale);
+    let unit = Decimal::try_new(1, scale).ok()?;
     let mut shares: Vec<Decimal> = raw.iter().map(|r| r.trunc_with_scale(scale)).collect();
     let remainders: Vec<Decimal> = raw.iter().zip(&shares).map(|(r, s)| *r - *s).collect();
 
@@ -113,5 +114,25 @@ mod tests {
     #[test]
     fn target_finer_than_scale_is_rejected() {
         assert_eq!(apportion(&[dec!(100)], dec!(100.05), 1), None);
+    }
+
+    #[test]
+    fn unrepresentable_scale_is_rejected_not_a_panic() {
+        assert_eq!(apportion(&[dec!(100)], dec!(100), 29), None);
+    }
+
+    #[test]
+    fn ties_go_to_the_earlier_share() {
+        // Four equal quarters of 1 at whole units: one unit, handed out by position.
+        let quarter = dec!(0.25);
+        let shares = apportion(&[quarter, quarter, quarter, quarter], dec!(1), 0).unwrap();
+        assert_eq!(shares, vec![dec!(1), dec!(0), dec!(0), dec!(0)]);
+    }
+
+    #[test]
+    fn zero_shares_never_receive_a_leftover_unit() {
+        let shares =
+            apportion(&[dec!(0), dec!(50.05), dec!(0), dec!(49.95)], dec!(100), 1).unwrap();
+        assert_eq!(shares, vec![dec!(0), dec!(50.1), dec!(0), dec!(49.9)]);
     }
 }
