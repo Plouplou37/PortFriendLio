@@ -276,7 +276,7 @@ services:
   lgtm:
     <<: *hardened
     profiles: [observability]
-    image: grafana/otel-lgtm:0.41.2@sha256:79dbbe04d810bfe93fd0310610a1643ba4ed420e7432143a810e71e9cba2541e
+    image: grafana/otel-lgtm:0.42.0@sha256:4985d774edb38c05314eb517b929af7464340d8e025e4aff789d395ca74281f1
     # The image defaults to root; the whole stack runs fine as any uid as long as
     # its data directories are writable. Telemetry lives in tmpfs: it is a
     # debugging aid, and a restart starting from empty is fine.
