@@ -125,7 +125,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
 
@@ -198,7 +198,7 @@ jobs:
 
       # The remaining scans still run when an earlier one fails, so a single
       # run reports every problem.
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         if: ${{ !cancelled() }}
         with:
           tool: cargo-deny
@@ -231,7 +231,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
 
