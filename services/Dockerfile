@@ -16,7 +16,7 @@ ARG BIN=api
 # ---------------------------------------------------------------------------------------
 # Build: cargo-chef caches the dependency layer, so editing our code does not rebuild
 # the ~300 crates underneath it.
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-slim-trixie@sha256:20234e32ce2d4906ec279451b832300355b20557344506d0c638086b63a83ebb AS chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-slim-trixie@sha256:180306e1fe8da9ccc36de463beaf969e4f6d7bd84602fe6741b8f3bfc21c0fa6 AS chef
 WORKDIR /build
 # The image ships the exact compiler that rust-toolchain.toml pins. Naming it here stops
 # rustup from downloading the rustfmt/clippy components that file lists for developers.
